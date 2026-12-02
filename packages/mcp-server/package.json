@@ -35,6 +35,6 @@
     "@nl-framework/scheduler": "^0.5.1",
     "@nl-framework/orm": "^0.5.1",
     "yaml": "^2.8.0",
-    "zod": "^3.23.8"
+    "zod": "^4.3.6"
   }
 }
