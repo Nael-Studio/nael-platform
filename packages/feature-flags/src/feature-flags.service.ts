@@ -155,11 +155,18 @@ export class FeatureFlagsService implements OnModuleInit {
    * Whether `key` is on for the caller. Pass a user id or a
    * `{ userId, roles }` context; omit it for the global state only.
    *
-   * A key with no stored flag answers `unknownFlagEnabled` (default `true`).
+   * A catalog key with no stored flag (seeding failed, or the row was deleted)
+   * falls back to its catalog definition, so a `defaultEnabled: false` flag
+   * never opens by accident. Only keys missing from the catalog too answer
+   * `unknownFlagEnabled` (default `true`).
    */
   async isEnabled(key: string, context?: FeatureFlagContext | string | null): Promise<boolean> {
     const flag = await this.get(key);
     if (!flag) {
+      const definition = this.options.catalog.find((entry) => entry.key === key);
+      if (definition) {
+        return evaluateFeatureFlag(recordFromDefinition(definition), toContext(context));
+      }
       if (!this.warnedUnknown.has(key)) {
         this.warnedUnknown.add(key);
         this.logger.warn(

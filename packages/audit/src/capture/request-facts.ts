@@ -69,11 +69,11 @@ export const resolveClientIp = (sources: RequestSources, options: RequestFactOpt
   if (!hops.length) {
     return socket;
   }
-  if (trustProxy === true) {
-    return hops[0];
-  }
-  // `n` trusted hops: the address the outermost trusted proxy saw.
-  const index = Math.max(0, hops.length - Math.max(1, Math.floor(trustProxy)));
+  // `true` means one trusted proxy. The left-most entry is whatever the client
+  // sent, so it is never trusted; with `n` trusted hops take the address the
+  // outermost trusted proxy saw.
+  const trustedHops = trustProxy === true ? 1 : Math.max(1, Math.floor(trustProxy));
+  const index = Math.max(0, hops.length - trustedHops);
   return hops[index];
 };
 

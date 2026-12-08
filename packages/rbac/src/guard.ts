@@ -13,7 +13,7 @@ import { RbacService } from './rbac.service';
 import { resolveScopeFromArgs, resolveScopeFromHttp } from './scope';
 import type { RbacScope } from './interfaces';
 
-type AuthUser = { id?: unknown; email?: unknown };
+type AuthUser = { id?: unknown; email?: unknown; emailVerified?: unknown };
 
 const isHttpContext = (context: unknown): context is HttpExecutionContext =>
   Boolean(context) && typeof (context as HttpExecutionContext).getRequest === 'function';
@@ -27,12 +27,16 @@ const jsonResponse = (status: number, error: string, message: string): Response 
     headers: { 'Content-Type': 'application/json' },
   });
 
-const readSubject = (source: unknown): { id: string; email: string | null } | null => {
+const readSubject = (source: unknown): { id: string; email: string | null; emailVerified: boolean | null } | null => {
   const user = getAuthUser<AuthUser>(source);
   if (!user || typeof user.id !== 'string' || !user.id) {
     return null;
   }
-  return { id: user.id, email: typeof user.email === 'string' ? user.email : null };
+  return {
+    id: user.id,
+    email: typeof user.email === 'string' ? user.email : null,
+    emailVerified: typeof user.emailVerified === 'boolean' ? user.emailVerified : null,
+  };
 };
 
 type Outcome =
@@ -89,6 +93,7 @@ export class PermissionsGuard implements CanActivate {
         params: request?.params,
         query: request?.query,
         body: request?.body,
+        bodyUnparsed: request?.body === undefined && request?.request?.body != null,
       }),
     );
     switch (outcome.kind) {

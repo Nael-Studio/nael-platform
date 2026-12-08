@@ -136,12 +136,17 @@ describe('TemporalClient', () => {
     await expect(
       client.start('wf', { workflowId: 'w1', taskQueue: 'q', args: [] }),
     ).rejects.toThrow('UNAVAILABLE');
-    expect(sdk.clients[0]!.closed).toBe(true);
+    // The old connection drains instead of closing under calls still using it.
+    expect(sdk.clients[0]!.closed).toBe(false);
     expect(client.isConnected).toBe(false);
 
     await client.start('wf', { workflowId: 'w2', taskQueue: 'q', args: [] });
     expect(sdk.connectCalls).toBe(2);
     expect(sdk.clients[1]!.starts.map((s) => s.options.workflowId)).toEqual(['w2']);
+
+    // close() closes retired connections at once.
+    await client.close();
+    expect(sdk.clients[0]!.closed).toBe(true);
   });
 
   it('keeps the client on non-connection errors', async () => {

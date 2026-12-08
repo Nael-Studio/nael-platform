@@ -40,6 +40,7 @@ export const normalizeRbacOptions = (options: RbacModuleOptions): NormalizedRbac
     catalog,
     superAdminEmails: normalizeList(superAdmins.emails, true),
     superAdminUserIds: normalizeList(superAdmins.userIds),
+    superAdminRequireVerifiedEmail: superAdmins.requireVerifiedEmail ?? true,
     cacheTtlMs,
     strictCatalog: options.strictCatalog ?? true,
     matcher: options.matcher ?? defaultPermissionMatcher,

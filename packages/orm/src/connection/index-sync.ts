@@ -47,7 +47,11 @@ export interface IndexSyncReport {
 export interface IndexSyncCollection {
   createIndex(keys: IndexSpecification, options?: CreateIndexesOptions): Promise<string>;
   dropIndex(name: string): Promise<unknown>;
+  /** Used before a redefine to confirm the named index exists and to restore it if the rebuild fails. */
+  listIndexes?(): { toArray(): Promise<Array<Record<string, unknown>>> };
 }
+
+const LIVE_INDEX_INTERNAL_FIELDS = new Set(['v', 'key', 'ns']);
 
 export interface IndexSyncDatabase {
   collection(name: string): IndexSyncCollection;
@@ -119,8 +123,37 @@ export const syncDeclaredIndexes = async (
             )}; dropping and rebuilding`,
             { collection: metadata.collection, index: name },
           );
+          // Code 85 is also raised for "same keys under another name": then there
+          // is nothing of ours to drop, so report the original error instead.
+          const live = collection.listIndexes
+            ? (await collection.listIndexes().toArray()).find((entry) => entry.name === name)
+            : undefined;
+          if (collection.listIndexes && !live) {
+            throw error;
+          }
           await collection.dropIndex(name);
-          await collection.createIndex(index.keys, indexOptions);
+          try {
+            await collection.createIndex(index.keys, indexOptions);
+          } catch (rebuildError) {
+            // Don't leave the collection without the index it had: put the old
+            // definition back, then report the failed rebuild.
+            if (live) {
+              const restoreOptions = Object.fromEntries(
+                Object.entries(live).filter(([field]) => !LIVE_INDEX_INTERNAL_FIELDS.has(field)),
+              ) as CreateIndexesOptions;
+              await collection
+                .createIndex(live.key as IndexSpecification, restoreOptions)
+                .then(
+                  () => logger.warn(`Restored the previous "${name}" index on "${metadata.collection}"`),
+                  (restoreError: unknown) =>
+                    logger.error(
+                      `Could not restore the previous "${name}" index on "${metadata.collection}"`,
+                      restoreError,
+                    ),
+                );
+            }
+            throw rebuildError;
+          }
           report.redefined += 1;
         }
         report.ensured += 1;

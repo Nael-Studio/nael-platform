@@ -282,6 +282,18 @@ class RegistryController {
   any static or `:param` route beats a catch-all; among catch-alls the longer
   literal prefix wins (`/registry/maven/*rest` beats `/registry/*path`);
   otherwise the first registered route wins.
+- The value is untrusted input. URL parsing removes `.`/`..` segments, but a
+  decoded value can still hold backslashes (`%5C`) or other characters that
+  matter on a file system or in an upstream URL, so validate or normalise it
+  before using it as a path.
+
+### Route path syntax (changed in 0.7)
+
+Literal characters in route paths are now matched literally (they are
+regex-escaped), so `/v1.0` no longer also matches `/v1x0`, and regex syntax
+such as `?`, `(` or `|` in a path no longer has special meaning. `*` is only
+valid as a final `/*name` segment; anywhere else it throws when the route is
+registered.
 
 ## License
 

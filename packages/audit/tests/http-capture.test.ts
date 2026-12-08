@@ -219,8 +219,18 @@ describe('HTTP capture', () => {
     expect(event!.correlationId).not.toBe('req-abc');
   });
 
-  it('honours X-Forwarded-For and x-request-id with trustProxy', async () => {
-    const { app, store } = await boot({ trustProxy: true });
+  it('honours X-Forwarded-For with trustProxy and x-request-id only with trustRequestId', async () => {
+    const plain = await boot({ trustProxy: true });
+    await plain.app.handle(
+      post('/projects', { name: 'x' }, { 'x-forwarded-for': '1.2.3.4', 'x-request-id': 'req-abc' }),
+      { clientAddress: '10.0.0.1' },
+    );
+    const [first] = plain.store.all();
+    expect(first!.clientIp).toBe('1.2.3.4');
+    expect(first!.correlationId).not.toBe('req-abc');
+    await plain.app.close?.();
+
+    const { app, store } = await boot({ trustProxy: 2, trustRequestId: true });
     await app.handle(
       post('/projects', { name: 'x' }, { 'x-forwarded-for': '1.2.3.4, 10.0.0.2', 'x-request-id': 'req-abc' }),
       { clientAddress: '10.0.0.1' },

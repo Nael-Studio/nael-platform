@@ -21,8 +21,9 @@ export const readPath = (source: unknown, path: string): unknown => {
 /** A usable scope id: a non-blank string or a finite number. */
 export const toScopeId = (value: unknown): string | null => {
   if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed ? trimmed : null;
+    // Padded ids are refused rather than trimmed: the handler would act on the
+    // raw value while the check ran against the trimmed one.
+    return value && value.trim() === value ? value : null;
   }
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
@@ -46,6 +47,8 @@ export interface HttpScopeSources {
   params?: Record<string, string> | null;
   query?: URLSearchParams | Record<string, unknown> | null;
   body?: unknown;
+  /** The request carries a body the router left unread (a raw-body route). */
+  bodyUnparsed?: boolean;
 }
 
 const readQuery = (query: HttpScopeSources['query'], path: string): unknown => {
@@ -80,6 +83,11 @@ export const resolveScopeFromHttp = (
     candidates.push(readQuery(sources.query, binding.path));
   }
   if (want('body')) {
+    // A body the router did not parse (`@RawBody` routes) can't be checked, and
+    // the handler may read the id from it: refuse rather than check param/query only.
+    if (sources.bodyUnparsed) {
+      return null;
+    }
     candidates.push(readPath(sources.body, binding.path));
   }
 

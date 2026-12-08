@@ -195,7 +195,7 @@ describe('FeatureFlagsModule over GraphQL', () => {
         path: '/graphql',
         context: ({ req }: { req?: { headers?: Record<string, string> } }) => {
           const id = req?.headers?.['x-user'];
-          return id ? { auth: { session: {}, user: { id } } } : {};
+          return id ? { [Symbol.for('@nl-framework/auth/request-state')]: { session: {}, user: { id } } } : {};
         },
       } as never,
     );

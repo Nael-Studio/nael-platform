@@ -48,7 +48,7 @@ const signIn = () =>
   registerHttpGuard((context) => {
     const id = context.getRequest().headers.get('x-user');
     if (id) {
-      setRequestAuth(context.context, { session: {}, user: { id, email: `${id}@example.com` } } as never);
+      setRequestAuth(context.context, { session: {}, user: { id, email: `${id}@example.com`, emailVerified: true } } as never);
     }
     return true;
   });
@@ -103,8 +103,8 @@ describe('RbacModule', () => {
 });
 
 describe('auth adapter', () => {
-  const gqlContext = (user: { id: string; email?: string }, resolverClass: object, handler: string) => ({
-    getContext: () => ({ auth: { session: {}, user } }),
+  const gqlContext = (user: { id: string; email?: string; emailVerified?: boolean }, resolverClass: object, handler: string) => ({
+    getContext: () => ({ [Symbol.for('@nl-framework/auth/request-state')]: { session: {}, user } }),
     getResolverClass: () => resolverClass,
     getResolverHandlerName: () => handler,
     getArgs: () => ({}),
@@ -133,7 +133,7 @@ describe('auth adapter', () => {
     expect(await guard.canActivate(gqlContext({ id: 'u1' }, Resolver, 'manage') as never)).toBe(true);
     expect(await guard.canActivate(gqlContext({ id: 'u1' }, Resolver, 'admin') as never)).toBeInstanceOf(Response);
     expect(
-      await guard.canActivate(gqlContext({ id: 'u9', email: 'boss@example.com' }, Resolver, 'admin') as never),
+      await guard.canActivate(gqlContext({ id: 'u9', email: 'boss@example.com', emailVerified: true }, Resolver, 'admin') as never),
     ).toBe(true);
   });
 

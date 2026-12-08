@@ -16,7 +16,10 @@ type LiveIndex = { keys: IndexSpecification; options: CreateIndexesOptions };
 const mongoError = (code: number, message: string) => Object.assign(new Error(message), { code });
 
 /** Fake collection modelling just enough of Mongo's createIndex conflict semantics. */
-const createFakeDb = (seed: Record<string, Record<string, LiveIndex>> = {}) => {
+const createFakeDb = (
+  seed: Record<string, Record<string, LiveIndex>> = {},
+  withListIndexes = false,
+) => {
   const live: Record<string, Record<string, LiveIndex>> = structuredClone(seed);
   const calls: string[] = [];
   const failures = new Map<string, Error>(); // "collection:name" -> error to throw on create
@@ -55,6 +58,19 @@ const createFakeDb = (seed: Record<string, Record<string, LiveIndex>> = {}) => {
           if (!indexes[name]) throw mongoError(27, 'index not found');
           delete indexes[name];
         },
+        ...(withListIndexes
+          ? {
+              listIndexes: () => ({
+                toArray: async () =>
+                  Object.entries(indexes).map(([name, index]) => ({
+                    v: 2,
+                    name,
+                    key: index.keys,
+                    ...index.options,
+                  })),
+              }),
+            }
+          : {}),
       };
     },
   };
@@ -269,5 +285,61 @@ describe('MongoConnection index sync', () => {
     expect(report).toEqual({ ensured: 1, redefined: 0, failed: [] });
     expect(await connection.autoIndexEntity(IdxOrder)).toBeUndefined();
     expect(on.calls).toEqual(['create idx_orders.userId_1']);
+  });
+});
+
+describe('syncDeclaredIndexes redefine safety', () => {
+  it('restores the previous index when the rebuild fails', async () => {
+    const { db, live } = createFakeDb(
+      { users: { email_unique: { keys: { email: 1 }, options: { name: 'email_unique' } } } },
+      true,
+    );
+    const { logger } = createLogger();
+    const declared = meta('users', [{ keys: { email: 1 }, options: { name: 'email_unique', unique: true } }]);
+    // First create hits the conflict (85); the rebuild then fails like a unique
+    // index over duplicate data would; the restore goes through.
+    let attempts = 0;
+    const report = await syncDeclaredIndexes(
+      {
+        collection: (name: string) => {
+          const collection = db.collection(name);
+          return {
+            ...collection,
+            createIndex: async (keys: IndexSpecification, options?: CreateIndexesOptions) => {
+              attempts += 1;
+              if (attempts === 1) throw mongoError(85, 'Index options conflict');
+              if (attempts === 2) throw mongoError(11000, 'E11000 duplicate key error');
+              return collection.createIndex(keys, options);
+            },
+          };
+        },
+      },
+      [declared],
+      logger,
+      { failOnError: false, redefineOnConflict: true },
+    );
+    expect(report.failed).toHaveLength(1);
+    expect(live.users!.email_unique).toBeDefined();
+    expect(live.users!.email_unique!.options.unique).toBeUndefined();
+  });
+
+  it('does not drop anything when the declared name is not a live index', async () => {
+    const { db, calls } = createFakeDb({ users: { email_1: { keys: { email: 1 }, options: {} } } }, true);
+    const { logger } = createLogger();
+    const report = await syncDeclaredIndexes(
+      {
+        collection: (name: string) => ({
+          ...db.collection(name),
+          createIndex: async () => {
+            throw mongoError(85, 'Index already exists with a different name: email_1');
+          },
+        }),
+      },
+      [meta('users', [{ keys: { email: 1 }, options: { name: 'email_lookup' } }])],
+      logger,
+      { failOnError: false, redefineOnConflict: true },
+    );
+    expect(report.failed).toHaveLength(1);
+    expect(calls.some((call) => call.startsWith('drop'))).toBe(false);
   });
 });

@@ -31,13 +31,15 @@ describe('getAuthPrincipal / getAuthUser', () => {
     expect(getAuthPrincipal(requestContext)).toBe(payload);
     expect(getAuthPrincipal({ context: requestContext, getRequest: () => null })).toBe(payload);
     expect(getAuthPrincipal({ getContext: () => graphqlContext })).toBe(payload);
-    expect(getAuthPrincipal({ req: { auth: payload } })).toBe(payload);
+    expect(getAuthPrincipal({ req: { [AUTH_STATE]: payload } })).toBe(payload);
     expect(getAuthUser<{ id: string }>(graphqlContext)?.id).toBe('u1');
   });
 
   it('returns null for anonymous requests and ignores a caller-set context.user', () => {
     expect(getAuthPrincipal({ [AUTH_STATE]: null })).toBeNull();
     expect(getAuthUser({ user: { id: 'spoofed' } })).toBeNull();
+    // e.g. connectionParams spread into a subscription context
+    expect(getAuthUser({ getContext: () => ({ auth: { user: { id: 'admin' } } }) })).toBeNull();
     expect(getAuthUser(undefined)).toBeNull();
   });
 });

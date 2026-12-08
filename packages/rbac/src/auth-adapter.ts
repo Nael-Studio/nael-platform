@@ -13,12 +13,16 @@ export interface RbacAuthorizationAdapterOptions {
 
 type ServiceSource = RbacService | (() => RbacService | undefined);
 
-const readSubject = (user: unknown): { id: string; email: string | null } | null => {
-  const record = user as { id?: unknown; email?: unknown } | null | undefined;
+const readSubject = (user: unknown): { id: string; email: string | null; emailVerified: boolean | null } | null => {
+  const record = user as { id?: unknown; email?: unknown; emailVerified?: unknown } | null | undefined;
   if (!record || typeof record.id !== 'string' || !record.id) {
     return null;
   }
-  return { id: record.id, email: typeof record.email === 'string' ? record.email : null };
+  return {
+    id: record.id,
+    email: typeof record.email === 'string' ? record.email : null,
+    emailVerified: typeof record.emailVerified === 'boolean' ? record.emailVerified : null,
+  };
 };
 
 const resolveService = (source: ServiceSource): RbacService => {

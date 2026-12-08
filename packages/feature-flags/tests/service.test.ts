@@ -139,6 +139,24 @@ describe('reads', () => {
     expect(await createService(store, { unknownFlagEnabled: false }).isEnabled('nope')).toBe(false);
   });
 
+  it('falls back to the catalog default when a catalog flag has no stored row', async () => {
+    const store = new InMemoryFeatureFlagStore();
+    const service = createService(store, { seed: false });
+    const off = CATALOG.find((entry) => entry.defaultEnabled === false)!;
+    expect(await service.isEnabled(off.key)).toBe(false);
+  });
+
+  it('writes only known patch fields', async () => {
+    const store = new InMemoryFeatureFlagStore();
+    const service = createService(store);
+    await service.seed();
+    const key = CATALOG[0]!.key;
+    await service.update(key, { enabled: false, key: 'renamed', 'metadata.x': 1 } as never);
+    expect((await store.get(key))?.enabled).toBe(false);
+    expect(await store.get('renamed')).toBeNull();
+    expect(await service.update(key, { enabledForUsers: 'u1' } as never).catch((e) => String(e))).toContain('array');
+  });
+
   it('evaluates targeting and lists the keys enabled for a caller', async () => {
     const service = createService(new InMemoryFeatureFlagStore());
     await service.seed();

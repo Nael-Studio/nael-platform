@@ -128,17 +128,29 @@ describe('RbacService global vs scoped assignments', () => {
 describe('super-admins', () => {
   it('pass every check by email (case-insensitive) or user id', async () => {
     const { service } = await createService({ superAdmins: { emails: ['Ops@Example.com'], userIds: ['root'] } });
-    expect(await service.can({ id: 'u9', email: 'ops@example.COM' }, 'role:create')).toBe(true);
-    expect(await service.can({ id: 'u9', email: 'ops@example.COM' }, 'project:read', projectA)).toBe(true);
+    expect(await service.can({ id: 'u9', email: 'ops@example.COM', emailVerified: true }, 'role:create')).toBe(true);
+    expect(await service.can({ id: 'u9', email: 'ops@example.COM', emailVerified: true }, 'project:read', projectA)).toBe(true);
     expect(await service.can('root', 'role:assign')).toBe(true);
     expect(await service.can('u9', 'role:create')).toBe(false);
-    expect(await service.can({ id: 'u9', email: 'someone@example.com' }, 'role:create')).toBe(false);
-    expect(await service.permissionsFor({ id: 'u9', email: 'ops@example.com' })).toContain('*');
+    expect(await service.can({ id: 'u9', email: 'someone@example.com', emailVerified: true }, 'role:create')).toBe(false);
+    expect(await service.permissionsFor({ id: 'u9', email: 'ops@example.com', emailVerified: true })).toContain('*');
+  });
+
+  it('ignores unverified or padded emails unless verification is turned off', async () => {
+    const { service } = await createService({ superAdmins: ['ops@example.com'] });
+    expect(await service.can({ id: 'a', email: 'ops@example.com', emailVerified: false }, 'role:create')).toBe(false);
+    expect(await service.can({ id: 'a', email: 'ops@example.com' }, 'role:create')).toBe(false);
+    expect(await service.can({ id: 'a', email: 'ops@example.com ', emailVerified: true }, 'role:create')).toBe(false);
+
+    const relaxed = await createService({
+      superAdmins: { emails: ['ops@example.com'], requireVerifiedEmail: false },
+    });
+    expect(await relaxed.service.can({ id: 'a', email: 'ops@example.com' }, 'role:create')).toBe(true);
   });
 
   it('accepts a plain email list', async () => {
     const { service } = await createService({ superAdmins: ['boss@example.com'] });
-    expect(await service.can({ id: 'x', email: 'boss@example.com' }, 'project:read')).toBe(true);
+    expect(await service.can({ id: 'x', email: 'boss@example.com', emailVerified: true }, 'project:read')).toBe(true);
   });
 });
 
@@ -154,7 +166,7 @@ describe('identity-only permissions', () => {
 
     expect(await service.can('worker-1', 'worker:callback')).toBe(true);
     expect(await service.can('u1', 'worker:callback')).toBe(false);
-    expect(await service.can({ id: 'u2', email: 'ops@example.com' }, 'worker:callback')).toBe(false);
+    expect(await service.can({ id: 'u2', email: 'ops@example.com', emailVerified: true }, 'worker:callback')).toBe(false);
     await expect(service.createRole({ name: 'Sneaky', permissions: ['worker:callback'] })).rejects.toThrow();
   });
 });

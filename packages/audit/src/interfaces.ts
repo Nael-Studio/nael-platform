@@ -273,13 +273,17 @@ export interface AuditModuleOptions {
   defaultPayload?: AuditPayloadMode;
   redaction?: RedactionOptions;
   /**
-   * Honour `X-Forwarded-For` for the client address. `true` takes the
-   * left-most entry (the original client as reported by the proxy chain); a
-   * number `n` trusts `n` proxy hops and takes the entry `n` positions from the
-   * right. Unset: only the socket address is used.
+   * Honour `X-Forwarded-For` for the client address. `true` trusts one proxy
+   * (the right-most entry, which that proxy appended); a number `n` trusts `n`
+   * proxy hops and takes the entry `n` positions from the right. The left-most
+   * entry is client-supplied and is never taken unless `n` covers the whole
+   * chain. Unset: only the socket address is used.
    */
   trustProxy?: boolean | number;
-  /** Accept an inbound `x-request-id` as the correlation id. Defaults to `Boolean(trustProxy)`. */
+  /**
+   * Accept an inbound `x-request-id` as the correlation id. Default `false`:
+   * turn it on only when a proxy you control sets or overwrites the header.
+   */
   trustRequestId?: boolean;
   retention?: AuditRetentionOptions;
   /**

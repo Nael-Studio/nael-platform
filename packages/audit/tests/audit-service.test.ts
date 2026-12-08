@@ -143,8 +143,9 @@ describe('resolveClientIp', () => {
     expect(resolveClientIp(request())).toBe('10.0.0.4');
   });
 
-  it('takes the left-most entry for trustProxy: true and counts hops for a number', () => {
-    expect(resolveClientIp(request(), { trustProxy: true })).toBe('203.0.113.9');
+  it('treats trustProxy: true as one hop and counts hops for a number', () => {
+    // The left-most entry is client-supplied and never trusted.
+    expect(resolveClientIp(request(), { trustProxy: true })).toBe('10.0.0.3');
     expect(resolveClientIp(request(), { trustProxy: 1 })).toBe('10.0.0.3');
     expect(resolveClientIp(request(), { trustProxy: 2 })).toBe('10.0.0.2');
     expect(resolveClientIp(request(), { trustProxy: 10 })).toBe('203.0.113.9');

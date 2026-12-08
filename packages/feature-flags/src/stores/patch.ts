@@ -2,6 +2,16 @@ import type { FeatureFlagPatch, FeatureFlagRecord } from '../interfaces';
 
 const LIST_FIELDS = ['enabledForUsers', 'disabledForUsers', 'enabledForRoles'] as const;
 
+const PATCH_FIELDS = new Set<string>([
+  ...LIST_FIELDS,
+  'enabled',
+  'description',
+  'metadata',
+  'rolloutPercentage',
+  'updatedBy',
+  'updatedAt',
+]);
+
 /** Trims, drops empties and de-duplicates a targeting list. */
 export const normalizeList = (values: readonly string[]): string[] => [
   ...new Set(values.map((value) => String(value).trim()).filter(Boolean)),
@@ -16,11 +26,18 @@ export const normalizePatch = (
 ): Partial<FeatureFlagRecord> => {
   const out: Partial<FeatureFlagRecord> = {};
   for (const [field, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
+    // Only known fields reach the store: a patch built from a request body must
+    // not rename the key or write arbitrary (dotted) paths.
+    if (value === undefined || !PATCH_FIELDS.has(field)) continue;
     (out as Record<string, unknown>)[field] = value;
   }
   for (const field of LIST_FIELDS) {
-    if (out[field]) out[field] = normalizeList(out[field]!);
+    const list = out[field];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) {
+      throw new Error(`${field} must be an array of strings`);
+    }
+    out[field] = normalizeList(list);
   }
   if (out.rolloutPercentage !== undefined) {
     const pct = Number(out.rolloutPercentage);

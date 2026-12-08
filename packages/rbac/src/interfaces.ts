@@ -98,14 +98,26 @@ export interface RbacStore {
  * Who is asking. A bare string is a user id; pass the user object when you
  * have it so email-based super-admins are recognised.
  */
-export type RbacSubject = string | { id: string; email?: string | null };
+export type RbacSubject =
+  | string
+  | { id: string; email?: string | null; emailVerified?: boolean | null };
 
 /** Decides whether a set of grants satisfies one required permission. */
 export type PermissionMatcher = (granted: ReadonlySet<string>, required: string) => boolean;
 
 export interface SuperAdminOptions {
-  /** Case-insensitive email addresses that pass every permission check. */
+  /**
+   * Case-insensitive email addresses that pass every permission check. Only a
+   * verified email counts (`user.emailVerified === true`) unless
+   * {@link requireVerifiedEmail} is turned off.
+   */
   emails?: string[];
+  /**
+   * Require `emailVerified === true` before an email grants super-admin.
+   * Default `true`. Turn it off only when every sign-in path guarantees the
+   * address belongs to the user (e.g. a single-tenant SSO provider).
+   */
+  requireVerifiedEmail?: boolean;
   /** User ids that pass every permission check. */
   userIds?: string[];
 }
@@ -156,6 +168,7 @@ export interface NormalizedRbacOptions {
   catalog: RbacCatalog;
   superAdminEmails: ReadonlySet<string>;
   superAdminUserIds: ReadonlySet<string>;
+  superAdminRequireVerifiedEmail: boolean;
   cacheTtlMs: number;
   strictCatalog: boolean;
   matcher: PermissionMatcher;

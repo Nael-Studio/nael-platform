@@ -11,7 +11,6 @@ const AUTH_STATE = Symbol.for('@nl-framework/auth/request-state');
 
 type AuthCarrier = {
   [AUTH_STATE]?: BetterAuthSessionPayload | null;
-  auth?: BetterAuthSessionPayload | null;
 };
 
 const readCarrier = (value: unknown): BetterAuthSessionPayload | null | undefined => {
@@ -19,11 +18,10 @@ const readCarrier = (value: unknown): BetterAuthSessionPayload | null | undefine
     return undefined;
   }
   const carrier = value as AuthCarrier;
+  // Only the registered symbol is trusted. A plain `auth` property can be set by
+  // a context factory or a subscription `onConnect` from client-supplied data.
   if (AUTH_STATE in carrier) {
     return carrier[AUTH_STATE] ?? null;
-  }
-  if ('auth' in carrier) {
-    return carrier.auth ?? null;
   }
   return undefined;
 };
@@ -41,8 +39,8 @@ export type AuthSource = unknown;
  *
  * This is the one place that knows where the auth guards and middleware store
  * the session, so guards, interceptors and decorators never disagree about who
- * is calling. It reads only what the framework itself stored, never a
- * caller-supplied `context.user`.
+ * is calling. It reads only what the framework itself stored (under a registered
+ * symbol), never a caller-supplied `context.user` or `context.auth`.
  */
 export const getAuthPrincipal = (source: AuthSource): BetterAuthSessionPayload | null => {
   if (!source || typeof source !== 'object') {

@@ -162,12 +162,13 @@ lookup, rename, or return `false` to drop. If it throws, the unenriched event is
   stored). `mapActor(principal)` customises the mapping; it never sees `context.user`.
   No session → `{ kind: 'anonymous' }`. Explicit `record()` without an actor → `system`.
 - `clientIp` is the socket address recorded by `HttpApplication` (`getClientAddress`).
-  With `trustProxy: true` the left-most `X-Forwarded-For` entry is used; with a number
-  `n`, the entry `n` hops from the right. GraphQL run in-process (`execute()`) has no
+  With `trustProxy: true` (one trusted proxy) the right-most `X-Forwarded-For` entry is
+  used; with a number `n`, the entry `n` hops from the right. Entries further left are
+  client-supplied and are not trusted. GraphQL run in-process (`execute()`) has no
   socket, so no IP.
 - One `correlationId` per request, shared by every event in it (parked on the GraphQL
   context and the ambient `RequestContext`). An inbound `x-request-id` is used only when
-  `trustRequestId` (default: `Boolean(trustProxy)`) is set and it is a short safe token.
+  `trustRequestId` (default: `false`) is set and it is a short safe token.
   `getAuditCorrelationId(ctx?)` returns it for your own code.
 
 ## Redaction

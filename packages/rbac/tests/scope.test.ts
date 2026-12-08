@@ -20,10 +20,12 @@ describe('readPath', () => {
 describe('resolveScopeFromArgs (GraphQL)', () => {
   it('reads top-level and nested arguments', () => {
     expect(resolveScopeFromArgs(binding('projectId'), { projectId: 'p1' })).toEqual({ type: 'project', id: 'p1' });
-    expect(resolveScopeFromArgs(binding('input.projectId'), { input: { projectId: ' p2 ' } })).toEqual({
+    expect(resolveScopeFromArgs(binding('input.projectId'), { input: { projectId: 'p2' } })).toEqual({
       type: 'project',
       id: 'p2',
     });
+    // Padded ids are refused, not trimmed: the handler would see the raw value.
+    expect(resolveScopeFromArgs(binding('input.projectId'), { input: { projectId: ' p2 ' } })).toBeNull();
     expect(resolveScopeFromArgs(binding('id'), { id: 42 })).toEqual({ type: 'project', id: '42' });
   });
 
@@ -36,6 +38,12 @@ describe('resolveScopeFromArgs (GraphQL)', () => {
 });
 
 describe('resolveScopeFromHttp', () => {
+  it('refuses body-capable sources when the router left the body unread', () => {
+    const sources = { params: { projectId: 'p1' }, bodyUnparsed: true };
+    expect(resolveScopeFromHttp(binding('projectId', 'auto'), sources)).toBeNull();
+    expect(resolveScopeFromHttp(binding('projectId', 'param'), sources)).toEqual({ type: 'project', id: 'p1' });
+  });
+
   it('reads a route param, query value or body path', () => {
     expect(resolveScopeFromHttp(binding('projectId', 'param'), { params: { projectId: 'p1' } })).toEqual({
       type: 'project',

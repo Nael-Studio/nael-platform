@@ -47,6 +47,9 @@ const silent: Required<TemporalLogger> = {
   error: () => undefined,
 };
 
+/** How long a replaced connection stays open for calls already using it. */
+const RETIRED_CONNECTION_DRAIN_MS = 60_000;
+
 /**
  * One shared, lazily-connected Temporal `Client` for the whole app.
  *
@@ -246,18 +249,39 @@ export class TemporalClient implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Drop the cached client (closing its connection); the next call reconnects. */
+  /**
+   * Drop the cached client; the next call reconnects. The old connection is not
+   * closed straight away: calls still running on it and workflow handles already
+   * handed out keep working (gRPC recovers from transient failures on its own),
+   * and it is closed after a drain period, or at once by `close()`.
+   */
   async reset(expected?: Client): Promise<void> {
     const current = this.client;
     if (!current || (expected && current !== expected)) return;
     this.client = null;
     this.logger.warn('Temporal connection failed; will reconnect on next use');
-    await closeClient(current);
+    this.retire(current);
+  }
+
+  private readonly retired = new Map<Client, ReturnType<typeof setTimeout>>();
+
+  private retire(client: Client): void {
+    const timer = setTimeout(() => {
+      this.retired.delete(client);
+      void closeClient(client);
+    }, RETIRED_CONNECTION_DRAIN_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.retired.set(client, timer);
   }
 
   /** Close the connection. Further calls throw. */
   async close(): Promise<void> {
     this.closed = true;
+    for (const [client, timer] of this.retired) {
+      clearTimeout(timer);
+      void closeClient(client);
+    }
+    this.retired.clear();
     const pending = this.connecting;
     const current = this.client;
     this.client = null;

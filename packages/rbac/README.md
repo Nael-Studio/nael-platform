@@ -61,6 +61,8 @@ import { RbacModule, createMongoRbacStoreFromOrm } from '@nl-framework/rbac';
 export class AppModule {}
 ```
 
+Super-admin emails only count when the signed-in user's `emailVerified` is `true`, and are compared exactly (case-insensitive). An unverified address could belong to anyone who typed it at sign-up. If every sign-in path guarantees the address (for example a single-tenant SSO provider), pass `superAdmins: { emails, requireVerifiedEmail: false }`. Prefer `userIds` where you can.
+
 `RbacModule.forRoot({ catalog, store?, superAdmins?, cacheTtlMs? })` is the synchronous form. Without a `store`, an in-memory store is used, which suits tests only.
 
 ## Guarding handlers

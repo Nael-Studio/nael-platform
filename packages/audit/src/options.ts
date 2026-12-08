@@ -55,7 +55,7 @@ export const normalizeAuditOptions = (options: AuditModuleOptions = {}): Normali
     defaultPayload: options.defaultPayload ?? 'full',
     redaction: resolveRedactionOptions(options.redaction),
     trustProxy: options.trustProxy,
-    trustRequestId: options.trustRequestId ?? Boolean(options.trustProxy),
+    trustRequestId: options.trustRequestId ?? false,
     retentionDays,
     mapActor: options.mapActor ?? defaultMapActor,
     enrich: options.enrich,

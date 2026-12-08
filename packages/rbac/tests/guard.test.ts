@@ -36,11 +36,11 @@ import { catalog, createService } from './helpers';
 
 const AUTH_STATE = Symbol.for('@nl-framework/auth/request-state');
 
-const users: Record<string, { id: string; email: string }> = {
-  scoped: { id: 'u-scoped', email: 'scoped@example.com' },
-  global: { id: 'u-global', email: 'global@example.com' },
-  boss: { id: 'u-boss', email: 'boss@example.com' },
-  nobody: { id: 'u-nobody', email: 'nobody@example.com' },
+const users: Record<string, { id: string; email: string; emailVerified: boolean }> = {
+  scoped: { id: 'u-scoped', email: 'scoped@example.com', emailVerified: true },
+  global: { id: 'u-global', email: 'global@example.com', emailVerified: true },
+  boss: { id: 'u-boss', email: 'boss@example.com', emailVerified: true },
+  nobody: { id: 'u-nobody', email: 'nobody@example.com', emailVerified: true },
 };
 
 const seedAssignments = async (store: RbacStore) => {

@@ -37,7 +37,9 @@ interface CacheEntry {
   permissions: string[];
 }
 
-const toSubject = (subject: RbacSubject): { id: string; email?: string | null } =>
+const toSubject = (
+  subject: RbacSubject,
+): { id: string; email?: string | null; emailVerified?: boolean | null } =>
   typeof subject === 'string' ? { id: subject } : subject;
 
 /**
@@ -221,11 +223,19 @@ export class RbacService implements OnModuleInit {
   // --- Checks --------------------------------------------------------------
 
   isSuperAdmin(subject: RbacSubject): boolean {
-    const { id, email } = toSubject(subject);
+    const { id, email, emailVerified } = toSubject(subject);
     if (id && this.options.superAdminUserIds.has(id)) {
       return true;
     }
-    return typeof email === 'string' && this.options.superAdminEmails.has(email.trim().toLowerCase());
+    if (typeof email !== 'string') {
+      return false;
+    }
+    // An unverified address may belong to anyone who typed it at sign-up.
+    if (this.options.superAdminRequireVerifiedEmail && emailVerified !== true) {
+      return false;
+    }
+    // Compared exactly (lowercased only): a padded address is a different account.
+    return this.options.superAdminEmails.has(email.toLowerCase());
   }
 
   /**

@@ -72,7 +72,7 @@ const httpContext = (controller: object, handlerName: string, user: User): HttpE
 
 const graphqlContext = (resolverClass: object, handlerName: string, user: User): GraphqlExecutionContext => {
   const ctx = {} as GraphqlContext;
-  if (user) (ctx as { auth?: unknown }).auth = { session: {}, user };
+  if (user) (ctx as Record<symbol, unknown>)[Symbol.for('@nl-framework/auth/request-state')] = { session: {}, user };
   return {
     getContext: () => ctx as never,
     getArgs: () => ({}) as never,

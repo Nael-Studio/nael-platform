@@ -204,7 +204,12 @@ export const createTemporalWorker = async (
         return running;
       },
       shutdown() {
-        if (worker.getState() === 'RUNNING') worker.shutdown();
+        if (worker.getState() === 'RUNNING') {
+          worker.shutdown();
+        } else if (!running) {
+          // Never ran: release the connection and DI context created for it.
+          running = cleanup();
+        }
       },
     };
     return handle;
