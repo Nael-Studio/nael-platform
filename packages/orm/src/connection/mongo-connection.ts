@@ -13,14 +13,31 @@ import { getDocumentMetadata } from '../decorators/document';
 import { normalizeConnectionName } from '../constants';
 import type { OrmConnection } from '../interfaces/driver';
 import { WriteNotifier, type EntityWriteListener } from '../events/write-notifier';
+import {
+  resolveAutoIndexOptions,
+  syncDeclaredIndexes,
+  type AutoIndexOption,
+  type IndexSyncDatabase,
+  type IndexSyncOptions,
+  type IndexSyncReport,
+} from './index-sync';
 
 export interface MongoConnectionOptions {
   uri: string;
   dbName?: string;
   clientOptions?: MongoClientOptions;
   connectionName: string;
-  /** Create all indexes declared via `@Index` / `@Document({ indexes })` right after connecting. */
-  autoIndex?: boolean;
+  /**
+   * Create all indexes declared via `@Index` / `@Document({ indexes })` /
+   * `@Prop({ index | unique })` right after connecting, and for entities registered
+   * later (e.g. via `forFeature`) when their repository is created.
+   *
+   * - `true`: fail loud — the first index that cannot be created throws.
+   * - `{ failOnError?: boolean; redefineOnConflict?: boolean }`: see `IndexSyncOptions`
+   *   (`failOnError` defaults to `true`, `redefineOnConflict` to `false`).
+   * - `false` / omitted (default): no automatic index creation.
+   */
+  autoIndex?: AutoIndexOption;
 }
 
 export interface WithTransactionOptions {
@@ -42,6 +59,7 @@ export class MongoConnection implements OrmConnection {
   private client?: MongoClient;
   private database?: Db;
   private readonly entities = new Set<DocumentClass>();
+  private readonly indexedEntities = new Set<DocumentClass>();
   private readonly logger: Logger;
   private readonly writeNotifier: WriteNotifier;
 
@@ -104,39 +122,48 @@ export class MongoConnection implements OrmConnection {
       entities: this.entities.size,
     });
 
-    if (this.options.autoIndex) {
-      await this.ensureIndexes();
+    const autoIndex = resolveAutoIndexOptions(this.options.autoIndex);
+    if (autoIndex) {
+      await this.syncIndexes(Array.from(this.entities), autoIndex);
     }
   }
 
   /**
-   * Create every index declared on registered entities (via `@Index` or
-   * `@Document({ indexes })`). Fails loud: the first index that cannot be
-   * created throws instead of being swallowed.
+   * Create every index declared on registered entities (via `@Index`,
+   * `@Document({ indexes })` or `@Prop({ index | unique })`).
+   *
+   * Defaults to fail-loud: the first index that cannot be created throws. Pass
+   * `{ failOnError: false }` to attempt every index and collect failures in the
+   * returned report instead, and `{ redefineOnConflict: true }` to drop and rebuild
+   * named indexes whose live definition no longer matches the declaration.
    */
-  async ensureIndexes(): Promise<void> {
+  async ensureIndexes(options: IndexSyncOptions = {}): Promise<IndexSyncReport> {
     await this.ensureConnection();
-    const db = this.getDatabase();
+    return this.syncIndexes(Array.from(this.entities), options);
+  }
 
-    for (const metadata of this.getRegisteredEntities()) {
-      if (!metadata.indexes.length) {
-        continue;
-      }
-      const collection = db.collection(metadata.collection);
-      for (const index of metadata.indexes) {
-        try {
-          const name = await collection.createIndex(index.keys, index.options ?? {});
-          this.logger.debug(`Ensured index ${name} on ${metadata.collection}`);
-        } catch (error) {
-          throw new Error(
-            `Failed to create index ${JSON.stringify(index.keys)} on collection "${metadata.collection}": ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-            { cause: error },
-          );
-        }
-      }
+  /**
+   * Apply `autoIndex` to an entity registered after the connection was established
+   * (e.g. a `forFeature` entity). No-op when `autoIndex` is off, the connection is
+   * not open yet (the post-connect sync will cover it), or the entity was already synced.
+   */
+  async autoIndexEntity(entity: DocumentClass): Promise<IndexSyncReport | undefined> {
+    const autoIndex = resolveAutoIndexOptions(this.options.autoIndex);
+    if (!autoIndex || !this.database || this.indexedEntities.has(entity)) {
+      return undefined;
     }
+    this.entities.add(entity);
+    return this.syncIndexes([entity], autoIndex);
+  }
+
+  private async syncIndexes(entities: DocumentClass[], options: IndexSyncOptions): Promise<IndexSyncReport> {
+    entities.forEach((entity) => this.indexedEntities.add(entity));
+    return syncDeclaredIndexes(
+      this.getDatabase() as unknown as IndexSyncDatabase,
+      entities.map((entity) => getDocumentMetadata(entity)),
+      this.logger,
+      options,
+    );
   }
 
   async startSession(options?: ClientSessionOptions): Promise<ClientSession> {

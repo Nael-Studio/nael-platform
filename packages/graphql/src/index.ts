@@ -13,6 +13,12 @@ export {
   type GraphqlExecuteParams,
   type GraphqlExecuteResult,
   type GraphqlSubscriptionsOptions,
+  type GraphqlSubscriptionConnectContext,
+  type GraphqlSubscriptionOnConnect,
+  type GraphqlSubscriptionWsHandlers,
+  type GraphqlWsUpgradeServer,
+  registerDefaultGraphqlPubSub,
+  createGraphqlBootstrapHooks,
 } from './application';
 export {
   FederationGatewayApplication,
@@ -58,7 +64,10 @@ export {
   createGraphqlWsHandlers,
   isWebSocketOriginAllowed,
   GRAPHQL_WS_FORBIDDEN_ORIGIN_CODE,
+  GRAPHQL_WS_SUBSCRIPTION_ONLY_MESSAGE,
+  refuseNonSubscriptionOperation,
   type GraphqlWsAllowedOrigins,
+  type GraphqlWsOperations,
   type GraphqlWsData,
   type GraphqlWsHandlersOptions,
 } from './subscriptions/ws-transport';

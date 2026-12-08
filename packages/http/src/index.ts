@@ -1,5 +1,10 @@
 import 'reflect-metadata';
-export { Router } from './router/router';
+export {
+  Router,
+  type RouteMatch,
+  type RouterHandleHooks,
+  type ResolvedHttpRouteOptions,
+} from './router/router';
 export type {
   MiddlewareHandler,
   RequestContext,
@@ -15,8 +20,18 @@ export {
   Delete,
   Options,
   Head,
+  All,
   getRouteDefinitions,
 } from './decorators/routes';
+export {
+  IdleTimeout,
+  BodyLimit,
+  Cors,
+  resolveRouteOptions,
+  type HttpRouteOptions,
+  type RouteCorsOption,
+  type RouteCorsPolicy,
+} from './decorators/route-options';
 export { Version, getDeclaredVersions } from './versioning/metadata';
 export {
   Body,
@@ -25,6 +40,8 @@ export {
   Headers,
   Req,
   Context,
+  RawBody,
+  type RawBodyMode,
   createHttpParamDecorator,
   getRouteArgsMetadata,
 } from './decorators/params';
@@ -56,6 +73,8 @@ export {
   createHttpApplicationFromContext,
   type HttpApplicationOptions,
   type HttpServerOptions,
+  type HttpHandleOptions,
+  type HttpServerHandle,
 } from './http-application';
 export {
   type CorsOptions,

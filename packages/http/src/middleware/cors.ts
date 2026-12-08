@@ -1,10 +1,13 @@
 export interface CorsOptions {
   /**
    * Which origins are allowed. `'*'` allows any (not permitted with
-   * `credentials: true`). A string/array is matched exactly; a RegExp is tested;
-   * a function receives the request `Origin` and returns whether it is allowed.
+   * `credentials: true`). A string is matched exactly; a RegExp is tested; an
+   * array may mix both (any entry matching allows the origin); a function
+   * receives the request `Origin` and returns whether it is allowed. A
+   * sandboxed iframe sends the literal origin `'null'`, which is only allowed
+   * when listed (or accepted by the function/RegExp) explicitly.
    */
-  origin: string | string[] | RegExp | ((origin: string) => boolean);
+  origin: string | RegExp | Array<string | RegExp> | ((origin: string) => boolean);
   /** Allowed methods for preflight. Defaults to the common verb set. */
   methods?: string[];
   /** Allowed request headers for preflight. Defaults to reflecting the request's `Access-Control-Request-Headers`. */
@@ -33,6 +36,12 @@ export const normalizeCorsOptions = (option: boolean | CorsOptions): CorsOptions
   return options;
 };
 
+/** Test a RegExp without `g`/`y` `lastIndex` state leaking between requests. */
+const testRegExp = (pattern: RegExp, value: string): boolean => {
+  pattern.lastIndex = 0;
+  return pattern.test(value);
+};
+
 /**
  * Resolve the `Access-Control-Allow-Origin` value for a request, or `null` when
  * the origin is not allowed (no CORS headers should be emitted).
@@ -49,14 +58,14 @@ export const resolveAllowedOrigin = (
   if (!requestOrigin) {
     return null;
   }
+  const matches = (candidate: string | RegExp): boolean =>
+    typeof candidate === 'string' ? candidate === requestOrigin : testRegExp(candidate, requestOrigin);
   const allowed =
-    typeof origin === 'string'
-      ? origin === requestOrigin
+    typeof origin === 'string' || origin instanceof RegExp
+      ? matches(origin)
       : Array.isArray(origin)
-        ? origin.includes(requestOrigin)
-        : origin instanceof RegExp
-          ? origin.test(requestOrigin)
-          : origin(requestOrigin);
+        ? origin.some(matches)
+        : origin(requestOrigin);
   return allowed ? requestOrigin : null;
 };
 

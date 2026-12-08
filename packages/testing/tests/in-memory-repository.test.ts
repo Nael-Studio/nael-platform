@@ -170,3 +170,34 @@ describe('InMemoryRepository', () => {
     await moduleRef.close();
   });
 });
+
+describe('InMemoryRepository with model instances', () => {
+  class Widget {
+    _id?: string;
+    name: string;
+    constructor(name: string) {
+      this.name = name;
+    }
+    get id(): string | undefined {
+      return this._id;
+    }
+  }
+
+  it('inserts an instance whose id is a getter-only accessor', async () => {
+    const repo = new InMemoryRepository<Widget>(Widget as never);
+    const created = await repo.insertOne(new Widget('gear'));
+    expect(typeof created.id).toBe('string');
+    expect((await repo.findById(created.id))?.name).toBe('gear');
+  });
+});
+
+describe('InMemoryRepository field paths', () => {
+  it('refuses update paths that would reach Object.prototype', async () => {
+    const repo = new InMemoryRepository(User);
+    const created = await repo.insertOne({ name: 'Ada', age: 36 });
+    for (const path of ['__proto__.polluted', 'constructor.prototype.polluted', 'profile.__proto__']) {
+      await expect(repo.updateOne({ id: created.id } as never, { [path]: true } as never)).rejects.toThrow('refusing to write');
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});

@@ -94,7 +94,7 @@ class OrderResolver {
 const app = await createGraphqlApplication(AppModule, {
   pubsub,                     // or register a provider under GRAPHQL_PUBSUB; defaults to in-memory
   subscriptions: true,        // enable the graphql-ws WebSocket transport
-  // subscriptions: { path: '/graphql', onConnect: (ctx) => authenticate(ctx.request) },
+  // subscriptions: { path: '/graphql', onConnect: ({ request, resolve }) => authenticate(request) },
 });
 await app.listen(4000);       // HTTP GraphQL + ws://.../graphql on the same port
 ```
@@ -102,21 +102,50 @@ await app.listen(4000);       // HTTP GraphQL + ws://.../graphql on the same por
 - **PubSub**: `InMemoryPubSub` (default, bounded per-subscriber queues with
   drop-oldest) or `RedisPubSub` (two ioredis connections, JSON payloads) for
   horizontal scale. Both implement the `PubSub` interface.
+- **Injectable pub/sub, no module needed**: when subscriptions are enabled and
+  the app declares no `GRAPHQL_PUBSUB` provider, the framework registers one
+  `InMemoryPubSub` under `GRAPHQL_PUBSUB` (or the `pubsub` option, when given)
+  before providers are built, so services publish with
+  `constructor(@Inject(GRAPHQL_PUBSUB) private readonly pubsub: PubSub) {}` and
+  reach the same instance the subscriptions listen on. Declare your own
+  `{ provide: GRAPHQL_PUBSUB, useValue: new RedisPubSub(...) }` to replace it.
+  (Done by `createGraphqlApplication` and `NaelFactory.create`; with
+  `createGraphqlApplicationFromContext`, call `registerDefaultGraphqlPubSub`
+  from your own `beforeHydrate` hook.)
+- **Subscription-only sockets (default)**: only `subscription` operations run
+  over the socket. A query or mutation sent over it gets the protocol's
+  per-operation `error` message ("Only subscriptions can run over the GraphQL
+  WebSocket...") and is never executed; the socket stays open for
+  subscriptions. Queries and mutations belong on HTTP, where CORS, body limits
+  and HTTP guards apply. Opt out with `subscriptions: { operations: 'all' }`.
 - **Guards** run in the subscription's `subscribe` phase — a denied guard closes
   the operation with a GraphQL error, using the same registry as queries/mutations.
 - **`onConnect`** runs on `connection_init` (do Better Auth session lookup here);
-  return `false` to reject or an object merged into the connection context.
+  return `false` to reject or an object merged into the connection context. It
+  receives `{ connectionParams, request, resolve }`; `resolve(token)` reads the
+  application container, so auth services can be used from factory options.
+  `app.setSubscriptionOnConnect(fn)` sets it after the container is built
+  (it wins over the option and applies to new connections immediately).
 - **Origin check**: browsers attach cookies to WebSocket handshakes, so by
   default a socket is accepted only when its `Origin` matches the request's
   `Host` (handshakes with no `Origin`, from non-browser clients, are allowed).
   A frontend on another origin must be listed:
   `subscriptions: { allowedOrigins: ['https://app.example.com'] }` (or pass a
-  predicate). Callers of `createSubscriptionWsHandlers()` should answer 403 when
-  `isOriginAllowed(request)` is false; the socket is closed on open either way.
+  predicate). The framework answers 403 before upgrading a disallowed origin,
+  and the socket is closed on open either way.
+- **Own Bun server**: `createSubscriptionWsHandlers()` returns `{ websocket,
+  handleUpgrade, path, ... }` for a server you run yourself. Call
+  `handleUpgrade(request, server)` first in `fetch` and return its result
+  unless it is `null` (`undefined` = upgraded, `Response` = refused). In
+  platform mode (`NaelFactory`) you do not need this: the platform serves the
+  socket on the shared HTTP server.
 - **Federation**: subscriptions do **not** federate through the gateway (an Apollo
   limitation) — the gateway rejects subscription operations with a clear
   `SUBSCRIPTIONS_NOT_FEDERATED` error. Connect clients directly to the owning
   subgraph's WebSocket endpoint.
+
+> **Behaviour change (unreleased):** sockets used to run any operation. They now
+> refuse queries and mutations unless `subscriptions.operations` is `'all'`.
 
 See `examples/graphql-subscriptions` for a runnable chat feed with an end-to-end
 WebSocket test.

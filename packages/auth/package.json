@@ -1,6 +1,6 @@
 {
   "name": "@nl-framework/auth",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Better Auth integration for NL Framework with DI-friendly configuration and HTTP middleware.",
   "type": "module",
   "main": "dist/index.js",
@@ -29,11 +29,11 @@
     "better-auth": "^1.7.30"
   },
   "peerDependencies": {
-    "@nl-framework/core": "^0.6.0",
-    "@nl-framework/http": "^0.6.0",
-    "@nl-framework/graphql": "^0.6.0",
-    "@nl-framework/logger": "^0.6.0",
-    "@nl-framework/orm": "^0.6.0"
+    "@nl-framework/core": "^0.7.0",
+    "@nl-framework/http": "^0.7.0",
+    "@nl-framework/graphql": "^0.7.0",
+    "@nl-framework/logger": "^0.7.0",
+    "@nl-framework/orm": "^0.7.0"
   },
   "repository": {
     "type": "git",

@@ -1,7 +1,15 @@
 import { getMetadata, setMetadata } from '../utils/metadata';
 import type { RequestContext } from '../interfaces/http';
 
-type RouteArgType = 'body' | 'param' | 'query' | 'headers' | 'request' | 'context' | 'custom';
+type RouteArgType =
+  | 'body'
+  | 'rawBody'
+  | 'param'
+  | 'query'
+  | 'headers'
+  | 'request'
+  | 'context'
+  | 'custom';
 
 export type RouteParamFactory<Data = unknown, Result = unknown> = (
   data: Data | undefined,
@@ -81,6 +89,21 @@ export const Query = (queryParam?: string): ParameterDecorator =>
  */
 export const Headers = (headerName?: string): ParameterDecorator =>
   createParameterDecorator('headers')(headerName?.toLowerCase());
+
+/** How `@RawBody()` hands over the request body. */
+export type RawBodyMode = 'bytes' | 'stream';
+
+/**
+ * Inject the untouched request body and stop the router from reading or
+ * parsing it first. `'bytes'` (default) buffers it into a `Uint8Array`;
+ * `'stream'` gives a `ReadableStream<Uint8Array>` (or `null` when there is no
+ * body). Both enforce the route's body limit (`@BodyLimit()`, else
+ * `http.bodyLimit`): a declared `Content-Length` over it is refused with 413
+ * before reading, and a stream errors with a 413 `PayloadTooLargeException`
+ * once more bytes than the limit have been read.
+ */
+export const RawBody = (mode: RawBodyMode = 'bytes'): ParameterDecorator =>
+  createParameterDecorator('rawBody')(mode);
 
 export const Req = (): ParameterDecorator => createParameterDecorator('request')();
 

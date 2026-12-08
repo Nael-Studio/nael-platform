@@ -8,6 +8,7 @@ import {
   registerHttpRouteRegistrar,
 } from '@nl-framework/http';
 import { Public, getRequestAuth } from '../src/index';
+import { clearGraphqlGuards } from '@nl-framework/graphql';
 import { AuthGuard, registerAuthGuard, resetAuthGuard } from '../src/http/guard';
 import { normalizeBetterAuthHttpOptions } from '../src/http/options';
 import { BetterAuthService } from '../src/service';
@@ -126,6 +127,9 @@ describe('Auth guard', () => {
     clearHttpGuards();
     clearHttpRouteRegistrars();
     resetAuthGuard();
+    // registerAuthGuard() also installs the guard for GraphQL; leaving it
+    // registered leaks into later suites' resolvers and subscriptions.
+    clearGraphqlGuards();
   });
 
   it('blocks unauthenticated access to guarded routes', async () => {

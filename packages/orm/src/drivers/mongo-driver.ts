@@ -4,6 +4,7 @@ import type { OrmConnection, OrmDriver, SeedHistoryFactoryOptions } from '../int
 import type { DocumentClass } from '../interfaces/document';
 import { getDocumentMetadata } from '../decorators/document';
 import { MongoConnection, type MongoConnectionOptions } from '../connection/mongo-connection';
+import type { AutoIndexOption } from '../connection/index-sync';
 import { MongoRepository } from '../repository/mongo-repository';
 import { MongoSeedHistoryStore, type MongoSeedHistoryStoreOptions } from './mongo-seed-history-store';
 
@@ -12,8 +13,12 @@ export interface MongoDriverOptions {
   dbName?: string;
   clientOptions?: MongoClientOptions;
   seedHistory?: MongoSeedHistoryStoreOptions;
-  /** Create all declared `@Index` indexes right after connecting (fail-loud). */
-  autoIndex?: boolean;
+  /**
+   * Create all declared indexes after connecting. `true` = fail-loud; pass
+   * `{ failOnError: false, redefineOnConflict: true }` for a non-fatal sync that also
+   * rebuilds drifted named indexes. Off by default. See `IndexSyncOptions`.
+   */
+  autoIndex?: AutoIndexOption;
   /** Optional cache store backing per-call `find(..., { cache })` read-through. */
   cache?: CacheStore;
 }
@@ -38,6 +43,8 @@ export const createMongoDriver = (options: MongoDriverOptions): OrmDriver => ({
     mongoConnection.registerEntity(entity);
     const metadata = getDocumentMetadata(entity);
     const collection = await mongoConnection.getCollection<T>(entity);
+    // Entities registered after connect (forFeature) still get autoIndex applied.
+    await mongoConnection.autoIndexEntity(entity);
     // Resolver used by populate() to reach related documents' collections on this connection.
     const resolveRelation = async (target: DocumentClass) => {
       mongoConnection.registerEntity(target);
