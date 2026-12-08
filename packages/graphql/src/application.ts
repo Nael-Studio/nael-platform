@@ -10,7 +10,7 @@ import {
   buildTransportValidationRules,
   type GraphqlQueryLimitOptions,
 } from './security/validation-rules';
-import { buildSubgraphSchema } from '@apollo/subgraph';
+import { buildSubgraphSchema, type GraphQLResolverMap } from '@apollo/subgraph';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RequestContext } from '@nl-framework/http';
 import { GraphqlSchemaBuilder, type GraphqlBuildOptions } from './schema-builder';
@@ -505,10 +505,13 @@ export class GraphqlApplication {
 
       // The executable schema (used by the graphql-ws subscription transport) is
       // always built from the subgraph builder so `subscribe` resolvers are wired.
-      this.executableSchema = buildSubgraphSchema({
-        typeDefs: artifacts.document,
-        resolvers: artifacts.resolvers,
-      });
+      // The array form is the one @apollo/subgraph >= 2.17 still accepts.
+      this.executableSchema = buildSubgraphSchema([
+        {
+          typeDefs: artifacts.document,
+          resolvers: artifacts.resolvers as GraphQLResolverMap<unknown>,
+        },
+      ]);
 
       const limits = this.queryLimitOptions();
       const serverOptions = {

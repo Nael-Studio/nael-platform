@@ -6,7 +6,7 @@ import {
   type GetPromptResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import type { AnyZodObject, ZodRawShape } from 'zod';
+import type { ZodRawShape } from 'zod';
 import { docs } from './docs';
 import { exampleCatalog } from './docs/examples';
 import { guides } from './docs/guides';
@@ -15,10 +15,10 @@ import type { PromptTemplate } from './prompts/types';
 import { resourceProviders } from './resources';
 import type { ResourceProvider, ResourceResponse } from './resources/types';
 import { tools } from './tools';
-import type { McpTool, ToolResult, ToolHandlerArgs } from './tools/types';
+import type { AnyZodObject, McpTool, ToolResult, ToolHandlerArgs } from './tools/types';
 
 interface PromptArgsSchemaResult {
-  schema?: z.ZodObject<Record<string, z.ZodTypeAny>, 'strip'>;
+  schema?: z.ZodObject;
   shape?: ZodRawShape;
   hasArguments: boolean;
 }
@@ -120,8 +120,8 @@ function registerPrompts(server: McpServer, promptTemplates: PromptTemplate[]): 
           description: prompt.description,
           argsSchema: shape,
         },
-        async (args: Record<string, string | undefined>) =>
-          buildPromptResult(prompt, args ?? {}),
+        async (args) =>
+          buildPromptResult(prompt, (args ?? {}) as Record<string, string | undefined>),
       );
     } else {
       server.registerPrompt(

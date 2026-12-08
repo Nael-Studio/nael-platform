@@ -1,5 +1,8 @@
 [install]
 auto = true
+# Keep the hoisted layout the workspace was built on; Bun 1.3 defaults new
+# lockfiles to isolated installs, which hides undeclared transitive deps.
+linker = "hoisted"
 
 [test]
 coverage = true

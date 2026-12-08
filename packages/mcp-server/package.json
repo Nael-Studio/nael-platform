@@ -23,7 +23,7 @@
     "docker:run": "docker run --rm -p 3000:3000 nl-framework/mcp-server"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.19.1",
+    "@modelcontextprotocol/sdk": "^1.26.0",
     "@nl-framework/core": "^0.5.1",
     "@nl-framework/http": "^0.5.1",
     "@nl-framework/graphql": "^0.5.1",
@@ -35,6 +35,6 @@
     "@nl-framework/scheduler": "^0.5.1",
     "@nl-framework/orm": "^0.5.1",
     "yaml": "^2.8.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.6"
   }
 }
