@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { BlobServiceClient } from '@azure/storage-blob';
-import { AzureBlobStorageAdapter } from '../src/index';
+import { AzureBlobStorageAdapter, InvalidObjectKeyError } from '../src/index';
 
 interface UploadCall {
   data: unknown;
@@ -157,5 +157,50 @@ describe('AzureBlobStorageAdapter', () => {
     await expect(adapter.uploadObject('logo.png', new Uint8Array())).rejects.toThrow(
       'AuthorizationFailure',
     );
+  });
+});
+
+describe('AzureBlobStorageAdapter key validation', () => {
+  const traversalKeys = [
+    '../private/secret.txt',
+    'user-1/../../private/secret.txt',
+    'a/./b',
+    '..',
+    '/absolute',
+    'a\\..\\b',
+    'bad\nkey',
+    '',
+  ];
+
+  it('rejects keys that could leave the container, before touching the SDK', async () => {
+    const container = new FakeContainerClient(new FakeBlockBlobClient('https://x/blob', 'https://x/sas'));
+    const adapter = new AzureBlobStorageAdapter({
+      accountName: 'acct',
+      accountKey: 'unused',
+      container: 'uploads',
+      service: makeService(container),
+    });
+
+    for (const key of traversalKeys) {
+      await expect(adapter.uploadObject(key, new Uint8Array([1]))).rejects.toThrow(InvalidObjectKeyError);
+      await expect(adapter.deleteObject(key)).rejects.toThrow(InvalidObjectKeyError);
+      await expect(adapter.getSignedUrl(key)).rejects.toThrow(InvalidObjectKeyError);
+    }
+    expect(container.requestedKeys).toEqual([]);
+  });
+
+  it('keeps signed urls inside the configured container with the real SDK', async () => {
+    // Real client and credential: SAS generation is local, so no network is used.
+    const adapter = new AzureBlobStorageAdapter({
+      accountName: 'acct',
+      accountKey: Buffer.from('test-account-key').toString('base64'),
+      container: 'uploads',
+    });
+
+    const url = new URL(await adapter.getSignedUrl('user-1/report..final.pdf'));
+    expect(url.host).toBe('acct.blob.core.windows.net');
+    expect(url.pathname).toBe('/uploads/user-1/report..final.pdf');
+
+    await expect(adapter.getSignedUrl('../private/secret.txt')).rejects.toThrow(InvalidObjectKeyError);
   });
 });

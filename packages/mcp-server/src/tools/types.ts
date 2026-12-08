@@ -1,4 +1,7 @@
-import type { AnyZodObject, z } from 'zod';
+import type { z } from 'zod';
+
+/** Any Zod object schema (zod v4 dropped the `AnyZodObject` alias). */
+export type AnyZodObject = z.ZodObject;
 
 export type ToolContent = {
   type: 'text';

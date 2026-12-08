@@ -113,8 +113,9 @@ From the `examples/microservices` directory:
 # Using the npm script (recommended)
 bun run dapr
 
-# Or manually
-dapr run \
+# Or manually. APP_API_TOKEN lets the app reject calls that don't come
+# from its sidecar; `dapr run` passes it to both processes.
+APP_API_TOKEN=local-dev-token dapr run \
   --app-id orders-service \
   --app-port 3000 \
   --dapr-http-port 3500 \

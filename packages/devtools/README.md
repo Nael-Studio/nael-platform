@@ -18,7 +18,9 @@ import { NaelDevtoolsModule } from '@nl-framework/devtools';
 @Module({
   imports: [
     NaelDevtoolsModule.forRoot({
-      enabled: process.env.NODE_ENV !== 'production',
+      // Opt in explicitly: Bun does not set NODE_ENV, so `!== 'production'`
+      // would also be true on a server that forgot to set it.
+      enabled: process.env.NODE_ENV === 'development',
       // basePath defaults to /__nael
     }),
   ],
@@ -34,6 +36,19 @@ The dashboard is **disabled by default** and **blocked when `NODE_ENV=production
 unless you explicitly set `allowInProduction: true` (which logs a loud warning).
 When disarmed, the instrumentation bus `emit(...)` calls are a single boolean check
 away from a no-op, so there is effectively zero overhead.
+
+## Access control
+
+Even when armed, the dashboard and its API only answer **loopback clients**
+(127.0.0.1 / ::1) that address the server by a local `Host` (`localhost`,
+`127.0.0.1`, `[::1]`, `*.localhost`), so it stays off the network although the
+HTTP server binds every interface, and DNS-rebinding pages can't read it.
+Cross-origin requests are refused, and state-changing calls (run a job, clear a
+cache key) must carry the `x-nael-devtools` header, which the dashboard sends.
+
+To reach it from another machine (a shared dev box, a container), set
+`allowRemote: true` and protect it yourself: global HTTP guards registered with
+`registerHttpGuard` also run on devtools routes.
 
 ## Tabs
 

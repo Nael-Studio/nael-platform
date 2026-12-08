@@ -12,6 +12,7 @@ export {
   defaultPermissionsResolver,
   defaultTenantResolver,
   defaultMicroservicePrincipalResolver,
+  trustedMetadataPrincipalResolver,
   normalizeAuthorizationOptions,
 } from './resolvers';
 export type {

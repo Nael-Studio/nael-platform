@@ -120,17 +120,21 @@ const applyCorsHeaders = (
   cors: NormalizedBetterAuthHttpOptions['cors'],
 ): Response => {
   const headers = response.headers;
+  appendVaryHeader(headers, 'Origin');
+
   const origin = cors.allowOrigin(context);
-  if (origin) {
-    headers.set('Access-Control-Allow-Origin', origin);
+  if (!origin) {
+    // Origin not allowed: send no CORS grants at all.
+    return response;
   }
-  if (cors.allowCredentials) {
+
+  headers.set('Access-Control-Allow-Origin', origin);
+  if (cors.allowCredentials && origin !== '*') {
     headers.set('Access-Control-Allow-Credentials', 'true');
   }
   if (cors.exposeHeaders) {
     headers.set('Access-Control-Expose-Headers', cors.exposeHeaders);
   }
-  appendVaryHeader(headers, 'Origin');
   return response;
 };
 
@@ -139,11 +143,19 @@ const createOptionsResponse = (
   cors: NormalizedBetterAuthHttpOptions['cors'],
 ): Response => {
   const headers = new Headers();
+  headers.set('Content-Length', '0');
+  appendVaryHeader(headers, 'Origin');
+  appendVaryHeader(headers, 'Access-Control-Request-Method');
+  appendVaryHeader(headers, 'Access-Control-Request-Headers');
 
   const origin = cors.allowOrigin(context);
-  if (origin) {
-    headers.set('Access-Control-Allow-Origin', origin);
+  if (!origin) {
+    // Origin not allowed: answer the preflight without any CORS grants so the
+    // browser blocks the actual request.
+    return new Response(null, { status: 204, headers });
   }
+
+  headers.set('Access-Control-Allow-Origin', origin);
 
   const allowedHeaders = cors.allowHeaders(context);
   if (allowedHeaders) {
@@ -155,7 +167,7 @@ const createOptionsResponse = (
     headers.set('Access-Control-Allow-Methods', allowedMethods);
   }
 
-  if (cors.allowCredentials) {
+  if (cors.allowCredentials && origin !== '*') {
     headers.set('Access-Control-Allow-Credentials', 'true');
   }
 
@@ -166,11 +178,6 @@ const createOptionsResponse = (
   if (cors.maxAge !== undefined) {
     headers.set('Access-Control-Max-Age', cors.maxAge.toString());
   }
-
-  headers.set('Content-Length', '0');
-  appendVaryHeader(headers, 'Origin');
-  appendVaryHeader(headers, 'Access-Control-Request-Method');
-  appendVaryHeader(headers, 'Access-Control-Request-Headers');
 
   return new Response(null, { status: 204, headers });
 };
@@ -242,15 +249,18 @@ export const createBetterAuthRouteRegistrar = (
 
             throw error;
           }
-        });
+        }, { public: true });
       }
 
       if (options.handleOptions && !normalizedMethods.includes('OPTIONS')) {
         const optionsKey = `OPTIONS ${fullPath}`;
         if (!registered.has(optionsKey)) {
           registered.add(optionsKey);
-          registerRoute('OPTIONS', fullPath, (context) =>
-            createOptionsResponse(context, options.cors),
+          registerRoute(
+            'OPTIONS',
+            fullPath,
+            (context) => createOptionsResponse(context, options.cors),
+            { public: true },
           );
         }
       }
@@ -345,15 +355,18 @@ export const createBetterAuthMultiTenantRouteRegistrar = (
 
             throw error;
           }
-        });
+        }, { public: true });
       }
 
       if (options.handleOptions && !normalizedMethods.includes('OPTIONS')) {
         const optionsKey = `OPTIONS ${fullPath}`;
         if (!registered.has(optionsKey)) {
           registered.add(optionsKey);
-          registerRoute('OPTIONS', fullPath, (context) =>
-            createOptionsResponse(context, options.cors),
+          registerRoute(
+            'OPTIONS',
+            fullPath,
+            (context) => createOptionsResponse(context, options.cors),
+            { public: true },
           );
         }
       }

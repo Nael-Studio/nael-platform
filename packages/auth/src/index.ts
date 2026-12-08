@@ -75,6 +75,7 @@ export {
 	defaultPermissionsResolver,
 	defaultTenantResolver,
 	defaultMicroservicePrincipalResolver,
+	trustedMetadataPrincipalResolver,
 	ROLES_METADATA_KEY,
 	PERMISSIONS_METADATA_KEY,
 	AUTHORIZATION_OPTIONS,

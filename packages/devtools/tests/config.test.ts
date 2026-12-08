@@ -85,6 +85,28 @@ describe('buildConfigTree', () => {
     expect(leaf(find(tree.nodes, 'self')).value).toBe('[Circular]');
   });
 
+  it('masks credentials embedded in connection URIs under any key', () => {
+    const tree = buildConfigTree({
+      database: { uri: 'mongodb://admin:S3cret@prod-db:27017/app' },
+      cache: { url: 'redis://cache.internal:6379' },
+    });
+    const uri = leaf(find(branch(find(tree.nodes, 'database')).children, 'uri'));
+    expect(uri.value).toBe('mongodb://•••@prod-db:27017/app');
+    expect(uri.redacted).toBe(true);
+    expect(JSON.stringify(tree)).not.toContain('S3cret');
+
+    const url = leaf(find(branch(find(tree.nodes, 'cache')).children, 'url'));
+    expect(url.value).toBe('redis://cache.internal:6379');
+    expect(url.redacted).toBe(false);
+  });
+
+  it('redacts common secret key names beyond the original set', () => {
+    const tree = buildConfigTree({ smtp: { pass: 'p' }, signingKey: 'k', sessionCookie: 'c' });
+    expect(leaf(find(branch(find(tree.nodes, 'smtp')).children, 'pass')).redacted).toBe(true);
+    expect(leaf(find(tree.nodes, 'signingKey')).redacted).toBe(true);
+    expect(leaf(find(tree.nodes, 'sessionCookie')).redacted).toBe(true);
+  });
+
   it('ships a sensible default redaction set', () => {
     expect(DEFAULT_REDACT_KEYS).toContain('password');
     expect(DEFAULT_REDACT_KEYS).toContain('token');

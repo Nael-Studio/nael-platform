@@ -6,7 +6,19 @@ export interface BetterAuthHttpTrustedProxyOptions {
 }
 
 export interface BetterAuthHttpCorsOptions {
-  allowOrigin?: string | ((context: RequestContext) => string | null | undefined);
+  /**
+   * Which origins may call the Better Auth routes cross-origin.
+   * - a string: that exact origin is always sent (use `'*'` only with `allowCredentials: false`)
+   * - an array: the request's `Origin` is echoed back only when it is in the list
+   * - a function: its return value is sent; a falsy return means "not allowed" (no header)
+   *
+   * When omitted, no `Access-Control-Allow-Origin` header is sent, so only
+   * same-origin callers can read responses.
+   */
+  allowOrigin?:
+    | string
+    | string[]
+    | ((context: RequestContext) => string | null | undefined);
   allowHeaders?:
     | string
     | string[]
@@ -31,7 +43,8 @@ export interface NormalizedBetterAuthHttpOptions {
   prefix: string;
   handleOptions: boolean;
   cors: {
-    allowOrigin(context: RequestContext): string;
+    /** The origin to allow for this request, or `null` to send no CORS origin header. */
+    allowOrigin(context: RequestContext): string | null;
     allowHeaders(context: RequestContext): string;
     allowMethods(context: RequestContext): string;
     allowCredentials: boolean;
@@ -96,6 +109,81 @@ const normalizeValue = (
   }
 
   return () => fallback;
+};
+
+/**
+ * Trim, drop trailing slashes and lowercase. Strips slashes with a loop rather
+ * than `/\/+$/`, which backtracks quadratically on an `Origin` header holding
+ * many slashes that are not at the end.
+ */
+const normalizeOriginEntry = (value: string): string => {
+  const trimmed = value.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47 /* '/' */) {
+    end -= 1;
+  }
+  return trimmed.slice(0, end).toLowerCase();
+};
+
+/**
+ * Builds the origin resolver. Unlike the other CORS values this never falls
+ * back to `*`: anything not explicitly allowed yields `null` (no header).
+ */
+const normalizeAllowOrigin = (
+  value: BetterAuthHttpCorsOptions['allowOrigin'],
+  allowCredentials: boolean,
+): ((context: RequestContext) => string | null) => {
+  if (typeof value === 'function') {
+    return (context: RequestContext) => {
+      const result = value(context);
+      if (!result || typeof result !== 'string') {
+        return null;
+      }
+      const trimmed = result.trim();
+      if (!trimmed) {
+        return null;
+      }
+      if (trimmed === '*' && allowCredentials) {
+        // Browsers reject `*` with credentials; treat it as "not allowed"
+        // rather than silently opening non-credentialed access to everyone.
+        return null;
+      }
+      return trimmed;
+    };
+  }
+
+  if (Array.isArray(value)) {
+    const allowed = new Set(
+      value
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map(normalizeOriginEntry)
+        .filter((entry) => entry.length > 0),
+    );
+    if (allowed.has('*')) {
+      throw new Error(
+        'BetterAuthHttpModule cors.allowOrigin must list explicit origins; use the string "*" (with allowCredentials: false) to allow any origin.',
+      );
+    }
+    return (context: RequestContext) => {
+      const origin = context.request.headers.get('origin');
+      if (!origin) {
+        return null;
+      }
+      return allowed.has(normalizeOriginEntry(origin)) ? origin : null;
+    };
+  }
+
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const trimmed = value.trim();
+    if (trimmed === '*' && allowCredentials) {
+      throw new Error(
+        'BetterAuthHttpModule CORS misconfiguration: allowOrigin "*" cannot be combined with allowCredentials: true. List explicit origins instead.',
+      );
+    }
+    return () => trimmed;
+  }
+
+  return () => null;
 };
 
 const normalizeExposeHeaders = (value?: string | string[]): string | undefined => {
@@ -168,10 +256,8 @@ export const normalizeBetterAuthHttpOptions = (
   const handleOptions = options.handleOptions ?? true;
 
   const cors = options.cors ?? {};
-  const allowOrigin = normalizeValue(
-    cors.allowOrigin ?? ((context: RequestContext) => context.request.headers.get('origin')),
-    '*',
-  );
+  const allowCredentials = cors.allowCredentials ?? true;
+  const allowOrigin = normalizeAllowOrigin(cors.allowOrigin, allowCredentials);
   const allowHeaders = normalizeValue(
     cors.allowHeaders ??
       ((context: RequestContext) => context.request.headers.get('access-control-request-headers')),
@@ -190,7 +276,7 @@ export const normalizeBetterAuthHttpOptions = (
       allowOrigin,
       allowHeaders,
       allowMethods,
-      allowCredentials: cors.allowCredentials ?? true,
+      allowCredentials,
       exposeHeaders: normalizeExposeHeaders(cors.exposeHeaders),
       maxAge: cors.maxAge,
     },

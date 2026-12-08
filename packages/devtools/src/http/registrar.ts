@@ -25,6 +25,7 @@ import {
 } from '../instrumentation';
 import { mountInstrumentationRoutes } from './api-routes';
 import { renderDashboardHtml } from './dashboard-html';
+import { withDevtoolsAccess } from './access';
 
 let registered = false;
 
@@ -102,14 +103,17 @@ const resolveScheduler = async (api: HttpRouteRegistrationApi): Promise<Resolved
   }
 };
 
-const mountRoutes = async (api: HttpRouteRegistrationApi): Promise<void> => {
+const mountRoutes = async (rawApi: HttpRouteRegistrationApi): Promise<void> => {
   let options: NormalizedDevtoolsOptions;
   try {
-    options = await api.resolve<NormalizedDevtoolsOptions>(DEVTOOLS_OPTIONS);
+    options = await rawApi.resolve<NormalizedDevtoolsOptions>(DEVTOOLS_OPTIONS);
   } catch {
     // Options provider absent — the module was not actually installed. Nothing to mount.
     return;
   }
+
+  // Every devtools route goes through the loopback/Host/CSRF access check.
+  const api = withDevtoolsAccess(rawApi, { allowRemote: options.allowRemote });
 
   const decision = evaluateGuard(options);
   if (!decision.armed) {

@@ -140,8 +140,10 @@ class ApiController {
 ```
 
 Fixed-window counting keyed by `throttle:{route}:{clientKey}`. The client key is
-the first `x-forwarded-for` hop (override with `keyResolver`). Over the limit →
-429 with `Retry-After`.
+the connection's socket address; `X-Forwarded-For` is ignored because clients
+can set it. Behind reverse proxies, pass `trustProxy: <number of proxies>` to
+key on the address the nearest trusted proxy recorded, or supply your own
+`keyResolver`. Over the limit → 429 with `Retry-After`.
 
 ### Static files + SSE
 

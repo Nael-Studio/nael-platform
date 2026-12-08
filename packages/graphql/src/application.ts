@@ -3,21 +3,39 @@ import { Application } from '@nl-framework/core';
 import { Logger, LoggerFactory } from '@nl-framework/logger';
 import { ApolloServer, HeaderMap } from '@apollo/server';
 import type { HTTPGraphQLRequest, HTTPGraphQLResponse } from '@apollo/server';
-import type { GraphQLFormattedError, GraphQLSchema } from 'graphql';
-import { buildSubgraphSchema } from '@apollo/subgraph';
+import type { GraphQLFormattedError, GraphQLSchema, ValidationRule } from 'graphql';
+import type { ApolloServerOptions } from '@apollo/server';
+import {
+  buildQueryLimitRules,
+  buildTransportValidationRules,
+  type GraphqlQueryLimitOptions,
+} from './security/validation-rules';
+import { buildSubgraphSchema, type GraphQLResolverMap } from '@apollo/subgraph';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RequestContext } from '@nl-framework/http';
 import { GraphqlSchemaBuilder, type GraphqlBuildOptions } from './schema-builder';
 import { GRAPHQL_CONTAINER_RESOLVER, GRAPHQL_PUBSUB } from './constants';
 import type { WebSocketHandler } from 'bun';
 import { InMemoryPubSub, type PubSub } from './subscriptions/pubsub';
-import { createGraphqlWsHandlers, type GraphqlWsData } from './subscriptions/ws-transport';
+import {
+  createGraphqlWsHandlers,
+  type GraphqlWsAllowedOrigins,
+  type GraphqlWsData,
+} from './subscriptions/ws-transport';
 // Ensure built-in scalars (e.g., JSON) are registered even when this module is deep-imported.
 import './scalars';
 
 export interface GraphqlSubscriptionsOptions {
   /** WebSocket upgrade path. Defaults to the GraphQL HTTP path. */
   path?: string;
+  /**
+   * Browser origins allowed to open a subscription socket, as exact origins
+   * (`https://app.example.com`) or a predicate. Defaults to same-origin only:
+   * a handshake whose `Origin` does not match its `Host` is refused, which
+   * blocks cross-site WebSocket hijacking with the victim's cookies. Clients
+   * that send no `Origin` (non-browser) are not affected.
+   */
+  allowedOrigins?: GraphqlWsAllowedOrigins;
   /**
    * Runs on `connection_init`. Return `false` to reject the socket, or an object
    * merged into the connection context (do Better Auth session lookup here).
@@ -38,6 +56,25 @@ export interface GraphqlServerOptions {
   pubsub?: PubSub;
   /** Enable `graphql-ws` subscriptions on `listen()` (`true` or config). */
   subscriptions?: boolean | GraphqlSubscriptionsOptions;
+  /**
+   * Allow schema introspection over HTTP and WebSocket. Defaults to
+   * `process.env.NODE_ENV !== 'production'`. Bun does not set `NODE_ENV`, so
+   * set it (or this option) explicitly in production.
+   */
+  introspection?: boolean;
+  /** Max selection depth per operation (HTTP and WebSocket). Defaults to 15; `false` disables. */
+  maxDepth?: number | false;
+  /** Max aliased fields per document (HTTP and WebSocket). Defaults to 30; `false` disables. */
+  maxAliases?: number | false;
+  /** Extra validation rules, applied over HTTP and WebSocket. */
+  validationRules?: ValidationRule[];
+  /** Apollo `formatError`: rewrite or mask errors before they reach clients. */
+  formatError?: ApolloServerOptions<GraphqlContext>['formatError'];
+  /**
+   * Include stack traces in error responses. Defaults to
+   * `process.env.NODE_ENV !== 'production'` (Apollo's default).
+   */
+  includeStacktraceInErrorResponses?: boolean;
 }
 
 export interface GraphqlApplicationOptions extends ApplicationOptions, GraphqlServerOptions { }
@@ -273,7 +310,9 @@ export class GraphqlApplication {
    * Returns `undefined` when subscriptions are not enabled (the `subscriptions`
    * option is falsy) or the schema has not built. The caller upgrades requests
    * whose path matches `path` with `server.upgrade(request, { data:
-   * upgradeData(request) })` and installs `websocket` on its Bun server.
+   * upgradeData(request) })` and installs `websocket` on its Bun server. Check
+   * `isOriginAllowed(request)` first and answer 403 when it is false; the
+   * socket is also closed on open if the origin is not allowed.
    *
    * `overrides.onConnect` wins over the configured `subscriptions.onConnect`, so
    * auth (e.g. a Better Auth session lookup) can be supplied after the container
@@ -285,6 +324,7 @@ export class GraphqlApplication {
     | {
         websocket: WebSocketHandler<GraphqlWsData>;
         upgradeData: (request: Request) => GraphqlWsData;
+        isOriginAllowed: (request: Request) => boolean;
         path: string;
       }
     | undefined
@@ -311,6 +351,8 @@ export class GraphqlApplication {
     const handlers = createGraphqlWsHandlers({
       schema: this.executableSchema,
       onConnect,
+      validationRules: buildTransportValidationRules(this.queryLimitOptions()),
+      allowedOrigins: typeof subsConfig === 'object' ? subsConfig.allowedOrigins : undefined,
       buildContext: async (connectionContext) => {
         const base = { ...connectionContext };
         Reflect.set(base, GRAPHQL_CONTAINER_RESOLVER, <T>(token: Token<T>) =>
@@ -323,6 +365,7 @@ export class GraphqlApplication {
     return {
       websocket: handlers.websocket,
       upgradeData: handlers.upgradeData,
+      isOriginAllowed: handlers.isOriginAllowed,
       path,
     };
   }
@@ -348,6 +391,8 @@ export class GraphqlApplication {
         ? createGraphqlWsHandlers({
           schema: this.executableSchema,
           onConnect,
+          validationRules: buildTransportValidationRules(this.queryLimitOptions()),
+          allowedOrigins: typeof subsConfig === 'object' ? subsConfig.allowedOrigins : undefined,
           buildContext: async (connectionContext) => {
             const base = { ...connectionContext };
             Reflect.set(base, GRAPHQL_CONTAINER_RESOLVER, <T>(token: Token<T>) => this.context.get(token));
@@ -374,6 +419,9 @@ export class GraphqlApplication {
         if (ws && (request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket') {
           const url = new URL(request.url);
           if (self.normalizePath(url.pathname) === subsPath) {
+            if (!ws.isOriginAllowed(request)) {
+              return new Response('Forbidden origin', { status: 403 });
+            }
             // Bun auto-negotiates the WebSocket subprotocol from the request;
             // setting `Sec-WebSocket-Protocol` here would break that handshake.
             const upgraded = server.upgrade(request, {
@@ -430,6 +478,16 @@ export class GraphqlApplication {
     this.startPromise = undefined;
   }
 
+  /** Introspection and query limits shared by the HTTP and WebSocket transports. */
+  private queryLimitOptions(): GraphqlQueryLimitOptions {
+    return {
+      introspection: this.options.introspection ?? process.env.NODE_ENV !== 'production',
+      maxDepth: this.options.maxDepth,
+      maxAliases: this.options.maxAliases,
+      validationRules: this.options.validationRules,
+    };
+  }
+
   private async ensureApolloServer({ start }: { start: boolean }): Promise<ApolloServer<GraphqlContext>> {
     if (!this.apolloServer) {
       const builder = new GraphqlSchemaBuilder();
@@ -447,18 +505,30 @@ export class GraphqlApplication {
 
       // The executable schema (used by the graphql-ws subscription transport) is
       // always built from the subgraph builder so `subscribe` resolvers are wired.
-      this.executableSchema = buildSubgraphSchema({
-        typeDefs: artifacts.document,
-        resolvers: artifacts.resolvers,
-      });
+      // The array form is the one @apollo/subgraph >= 2.17 still accepts.
+      this.executableSchema = buildSubgraphSchema([
+        {
+          typeDefs: artifacts.document,
+          resolvers: artifacts.resolvers as GraphQLResolverMap<unknown>,
+        },
+      ]);
 
+      const limits = this.queryLimitOptions();
+      const serverOptions = {
+        introspection: limits.introspection,
+        validationRules: buildQueryLimitRules(limits),
+        formatError: this.options.formatError,
+        includeStacktraceInErrorResponses: this.options.includeStacktraceInErrorResponses,
+      };
       this.apolloServer = this.options.federation?.enabled
         ? new ApolloServer<GraphqlContext>({
           schema: this.executableSchema,
+          ...serverOptions,
         })
         : new ApolloServer<GraphqlContext>({
           typeDefs: artifacts.document,
           resolvers: artifacts.resolvers,
+          ...serverOptions,
         });
     }
 

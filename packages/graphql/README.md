@@ -106,6 +106,13 @@ await app.listen(4000);       // HTTP GraphQL + ws://.../graphql on the same por
   the operation with a GraphQL error, using the same registry as queries/mutations.
 - **`onConnect`** runs on `connection_init` (do Better Auth session lookup here);
   return `false` to reject or an object merged into the connection context.
+- **Origin check**: browsers attach cookies to WebSocket handshakes, so by
+  default a socket is accepted only when its `Origin` matches the request's
+  `Host` (handshakes with no `Origin`, from non-browser clients, are allowed).
+  A frontend on another origin must be listed:
+  `subscriptions: { allowedOrigins: ['https://app.example.com'] }` (or pass a
+  predicate). Callers of `createSubscriptionWsHandlers()` should answer 403 when
+  `isOriginAllowed(request)` is false; the socket is closed on open either way.
 - **Federation**: subscriptions do **not** federate through the gateway (an Apollo
   limitation) — the gateway rejects subscription operations with a clear
   `SUBSCRIPTIONS_NOT_FEDERATED` error. Connect clients directly to the owning
@@ -113,6 +120,27 @@ await app.listen(4000);       // HTTP GraphQL + ws://.../graphql on the same por
 
 See `examples/graphql-subscriptions` for a runnable chat feed with an end-to-end
 WebSocket test.
+
+## Query limits and production settings
+
+Every operation, over HTTP and WebSocket, is validated against a depth limit
+(15 levels) and an alias limit (30 aliased fields). Change or disable them per
+application:
+
+```ts
+createGraphqlApplication(AppModule, {
+  maxDepth: 10,          // `false` disables
+  maxAliases: 20,        // `false` disables
+  validationRules: [],   // extra graphql-js validation rules
+  introspection: false,  // default: NODE_ENV !== 'production'
+  includeStacktraceInErrorResponses: false, // default: NODE_ENV !== 'production'
+  formatError: (formatted) => formatted,    // mask or rewrite errors
+});
+```
+
+Introspection and stack traces follow `NODE_ENV`, and Bun does not set it, so
+set `NODE_ENV=production` (or the options above) in production. The
+`introspection` setting also applies to subscription sockets.
 
 ## License
 

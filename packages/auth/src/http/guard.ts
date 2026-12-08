@@ -134,11 +134,6 @@ export class AuthGuard implements CanActivate {
       return true;
     }
 
-    const pathname = normalizePathname(request.url);
-    if (pathname.startsWith(this.options.prefix)) {
-      return true;
-    }
-
     const route = context.getRoute();
     if (isPublicRoute(route.controller, route.handlerName)) {
       return true;
@@ -158,7 +153,7 @@ export class AuthGuard implements CanActivate {
 
     this.logger.debug('Rejected unauthenticated request', {
       method: request.method,
-      path: pathname,
+      path: normalizePathname(request.url),
     });
 
     return this.unauthorizedResponse();
@@ -245,11 +240,6 @@ export class MultiTenantAuthGuard implements CanActivate {
       return true;
     }
 
-    const pathname = normalizePathname(request.url);
-    if (pathname.startsWith(this.options.prefix)) {
-      return true;
-    }
-
     const route = context.getRoute();
     if (isPublicRoute(route.controller, route.handlerName)) {
       return true;
@@ -270,7 +260,7 @@ export class MultiTenantAuthGuard implements CanActivate {
 
     this.logger.debug('Rejected unauthenticated request', {
       method: request.method,
-      path: pathname,
+      path: normalizePathname(request.url),
     });
 
     return this.unauthorizedResponse();

@@ -4,10 +4,16 @@ export interface RequestContextLike {
   body: unknown;
 }
 
-/** Dapr forwards its own metadata as `dapr-*` request headers. */
+/**
+ * Dapr forwards its own metadata as `dapr-*` request headers. The
+ * `dapr-api-token` secret is left out so it never reaches handlers or guards.
+ */
 export const extractMetadata = (headers: Headers): Record<string, string> | undefined => {
   const metadata: Record<string, string> = {};
   headers.forEach((value, key) => {
+    if (key === 'dapr-api-token') {
+      return;
+    }
     if (key.startsWith('dapr-') || key === 'traceparent') {
       metadata[key] = value;
     }

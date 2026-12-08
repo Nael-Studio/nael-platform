@@ -442,7 +442,7 @@ function renderCache(data){
   recP.append(dl); root.append(recP);
 }
 function invalidateCache(key,store,line){
-  fetch(BASE+'/api/cache/'+encodeURIComponent(key)+(store?'?store='+encodeURIComponent(store):''),{method:'DELETE',headers:{accept:'application/json'}})
+  fetch(BASE+'/api/cache/'+encodeURIComponent(key)+(store?'?store='+encodeURIComponent(store):''),{method:'DELETE',headers:{accept:'application/json','x-nael-devtools':'1'}})
     .then(function(r){ return r.json(); }).then(function(){ if(line) line.append(el('span','sev-ok','invalidated')); })
     .catch(function(e){ if(line) line.append(el('span','sev-bad',String(e))); });
 }
@@ -478,7 +478,7 @@ function renderScheduler(rep){
 }
 function runJob(id,out){
   out.replaceChildren(el('span','muted','…'));
-  fetch(BASE+'/api/scheduler/'+encodeURIComponent(id)+'/run',{method:'POST',headers:{accept:'application/json'}})
+  fetch(BASE+'/api/scheduler/'+encodeURIComponent(id)+'/run',{method:'POST',headers:{accept:'application/json','x-nael-devtools':'1'}})
     .then(function(r){ return r.json().then(function(b){ return {ok:r.ok,b:b}; }); })
     .then(function(res){ out.replaceChildren(el('span',res.ok?'sev-ok':'sev-bad',res.ok?'triggered':(res.b&&res.b.message||'failed'))); setTimeout(refreshScheduler,400); })
     .catch(function(e){ out.replaceChildren(el('span','sev-bad',String(e))); });

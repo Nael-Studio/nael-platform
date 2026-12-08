@@ -213,8 +213,23 @@ spec:
 ### 2. Run with Dapr Sidecar
 
 ```bash
-dapr run --app-id my-service --app-port 3000 --dapr-http-port 3500 -- bun run start
+APP_API_TOKEN=<random-secret> \
+  dapr run --app-id my-service --app-port 3000 --dapr-http-port 3500 -- bun run start
 ```
+
+### 3. Authenticate the sidecar
+
+The handler routes (`POST /_nl/msg/*`, `GET /dapr/subscribe`) share the app's
+HTTP port, so they require the token the Dapr sidecar sends in the
+`dapr-api-token` header ([app API token authentication](https://docs.dapr.io/operations/security/app-api-token/)).
+Set `APP_API_TOKEN` for both the sidecar and the app (`dapr run` passes it to
+both), or pass `appApiToken` to `createMicroservicesModule`. Requests without
+the matching token get `401`. With no token configured, startup fails; for
+local development only you can pass `allowUnauthenticated: true`.
+
+If the sidecar runs with API token authentication
+(`DAPR_API_TOKEN`), the transport sends that token on publish and invoke calls.
+It reads `process.env.DAPR_API_TOKEN` or the `daprApiToken` option.
 
 ## Transport Options
 

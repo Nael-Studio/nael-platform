@@ -131,3 +131,35 @@ describe('DaprTransport.send (service invocation)', () => {
     await expect(transport.send('orders.get', {}, { timeout: 10 })).rejects.toThrow(/timed out/i);
   });
 });
+
+describe('DaprTransport sidecar API token', () => {
+  it('sends dapr-api-token on health, publish and invoke calls when configured', async () => {
+    const calls = stubFetch((url) => (url.endsWith('/healthz') ? healthy() : json({ ok: true })));
+    const transport = new DaprTransport({
+      appId: 'orders',
+      daprApiToken: 'sidecar-secret',
+      healthCheck: { retries: 1, intervalMs: 1 },
+    });
+
+    await transport.connect();
+    await transport.emit('order.created', { id: 1 });
+    await transport.send('orders.get', { id: 1 });
+
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect((call.init.headers as Record<string, string>)['dapr-api-token']).toBe('sidecar-secret');
+    }
+  });
+
+  it('omits the header when no token is configured', async () => {
+    const original = process.env.DAPR_API_TOKEN;
+    delete process.env.DAPR_API_TOKEN;
+    try {
+      const calls = stubFetch(() => healthy());
+      await new DaprTransport({ healthCheck: { retries: 1, intervalMs: 1 } }).connect();
+      expect((calls[0]?.init.headers as Record<string, string>)['dapr-api-token']).toBeUndefined();
+    } finally {
+      if (original !== undefined) process.env.DAPR_API_TOKEN = original;
+    }
+  });
+});

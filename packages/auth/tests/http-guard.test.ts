@@ -5,6 +5,7 @@ import {
   clearHttpGuards,
   clearHttpRouteRegistrars,
   createHttpApplication,
+  registerHttpRouteRegistrar,
 } from '@nl-framework/http';
 import { Public, getRequestAuth } from '../src/index';
 import { AuthGuard, registerAuthGuard, resetAuthGuard } from '../src/http/guard';
@@ -55,6 +56,24 @@ class SecureController {
   }
 }
 
+// Shares the `/api/auth` text prefix but is NOT a Better Auth route.
+@Controller('api/authors')
+class AuthorsController {
+  @Get()
+  list() {
+    return { authors: [] };
+  }
+}
+
+// Parameterised route whose params can line up with the Better Auth prefix.
+@Controller(':org/:project')
+class ProjectSettingsController {
+  @Get('settings')
+  settings() {
+    return { settings: 'secret' };
+  }
+}
+
 @Controller('open')
 class PublicController {
   @Public()
@@ -84,7 +103,7 @@ const loggerFactoryStub = {
 } as unknown as LoggerFactory;
 
 @Module({
-  controllers: [SecureController, PublicController],
+  controllers: [SecureController, PublicController, AuthorsController, ProjectSettingsController],
   providers: [
     { provide: GuardStubService, useValue: guardStub },
     { provide: BetterAuthService, useValue: guardStub as unknown as BetterAuthService },
@@ -117,6 +136,46 @@ describe('Auth guard', () => {
       const response = await fetch(`http://127.0.0.1:${server.port}/secure`);
       expect(response.status).toBe(401);
       expect(response.headers.get('content-type')).toBe('application/json');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not exempt routes that merely share the auth prefix text', async () => {
+    const app = await createHttpApplication(GuardTestModule, { port: 0 });
+    const server = await app.listen();
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/authors`);
+      expect(response.status).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not exempt app routes whose path falls under the auth prefix', async () => {
+    const app = await createHttpApplication(GuardTestModule, { port: 0 });
+    const server = await app.listen();
+
+    try {
+      // Matches `:org/:project/settings` with org=api, project=auth.
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/auth/settings`);
+      expect(response.status).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('still allows routes registered as public under the auth prefix', async () => {
+    registerHttpRouteRegistrar(({ registerRoute }) => {
+      registerRoute('GET', '/api/auth/get-session', () => ({ ok: true }), { public: true });
+    });
+    const app = await createHttpApplication(GuardTestModule, { port: 0 });
+    const server = await app.listen();
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/auth/get-session`);
+      expect(response.status).toBe(200);
     } finally {
       await app.close();
     }
