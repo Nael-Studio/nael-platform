@@ -55,6 +55,13 @@ export {
 } from './http/routes';
 export { Public } from './http/public.decorator';
 export {
+	CurrentUser,
+	CurrentSession,
+	getAuthPrincipal,
+	getAuthUser,
+	type AuthSource,
+} from './current-user';
+export {
 	AuthGuard,
 	MultiTenantAuthGuard,
 	registerAuthGuard,
