@@ -105,11 +105,13 @@ Rules:
    per panel. (This is a deliberate second key. It gets one new option, with
    the same doc-comment tone as `allowInProduction`.)
 3. `sampleRate` is clamped to [0, 1], and a non-number falls back to the
-   profile value. The decision is made once per request at `request:start` in
-   the HTTP interceptor. An unsampled request emits nothing per request (no
-   steps, queries, logs or exceptions tagged with its id). Exceptions with
-   **no** request id are always kept. `MetricsCollector` aggregates see every
-   request.
+   profile value. *As built:* the decision is a hash of the request id, made
+   on the bus, so every event of one request gets the same answer with no
+   shared state, and GraphQL, ORM and log events need no interceptor changes.
+   An unsampled request records no request, step, query or log events.
+   Its **exceptions are still kept, with the request id removed**, because
+   in production the error explorer would otherwise see only 5% of errors.
+   `MetricsCollector` aggregates see every request.
 4. `readOnly` is enforced in one place: a wrapper around
    `api.registerRoute` inside `mountRoutes` that **does not register**
    non-GET routes when read-only. They 404 rather than 403, so their
@@ -129,7 +131,9 @@ interface DevtoolsPanel {
 }
 ```
 
-- One file per panel under `src/panels/`. Move code; don't rewrite it.
+- Panels live under `src/panels/` (as built: grouped into
+  `instrumentation.ts`, `introspection.ts` and `temporal/`). Move code; don't
+  rewrite it.
   `mountRoutes` becomes: resolve options → guard → build context → for each
   enabled panel, `mount`. Shared routes (the dashboard HTML, `/api/metrics`,
   the SSE streams) stay in `mountRoutes`.
@@ -168,10 +172,8 @@ registered with `public: true`.
 - `panels: { orm: false }` means no ORM routes, no query observer registered
   and no ORM tab.
 - With `sampleRate: 0`, a request produces no `request:*`, `step` or `log`
-  events with its id, while `/api/metrics` still counts it. A test with
-  `sampleRate: 0.5` and a seeded RNG makes the sampling deterministic.
-  Inject the RNG through the interceptor factory; don't monkey-patch
-  `Math.random`.
+  events with its id, while `/api/metrics` still counts it. Sampling is
+  deterministic per request id (hash), so the tests need no RNG.
 
 ---
 
@@ -219,12 +221,12 @@ interface DevtoolsTemporalOptions {
 
 - For each queue, call `describeTaskQueue` for **both** `taskQueueType`
   WORKFLOW and ACTIVITY with `reportPollers: true`, and with stats requested.
-- **Spike first (half a day, blocking for the stats columns):** confirm which
-  request shape returns backlog figures against the server version
-  consumers run. Candidates are `reportStats: true` on the classic call, or
-  `apiMode: ENHANCED`, which some server versions deprecate. Pick the one that
-  works and fall back to the other. If neither returns stats, the columns
-  show "—" and the rest still works. Record the finding in this file.
+- **Spike result (done 2026-12-08, Temporal CLI dev server, SDK 1.27):** the
+  default mode with `taskQueueType` and `reportStats: true` returns `stats`
+  (`approximateBacklogCount` as a Long, `approximateBacklogAge` as a Duration,
+  `tasksAddRate`, `tasksDispatchRate`) plus `pollers`. ENHANCED mode and
+  `includeTaskQueueStatus` are deprecated, so they aren't used. When a server
+  returns no `stats`, the columns show "—".
 - Poll only while someone is watching. Start the loop when the first SSE
   subscriber to `/api/temporal/stream` connects, and stop it 30 s after the
   last one leaves. A plain `GET /api/temporal` serves the cached snapshot,
