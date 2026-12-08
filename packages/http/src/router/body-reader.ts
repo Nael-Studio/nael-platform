@@ -65,6 +65,45 @@ export const readBodyBytes = async (request: Request, limit: number): Promise<Bo
   return bytes;
 };
 
+/**
+ * Wrap the request body in a stream that refuses more than `limit` bytes. A
+ * declared `Content-Length` over the limit throws before anything is read; a
+ * longer body errors the stream with {@link PayloadTooLargeException}.
+ */
+export const limitBodyStream = (
+  request: Request,
+  limit: number,
+): ReadableStream<Uint8Array> | null => {
+  const declared = request.headers.get('content-length');
+  if (declared !== null && Number(declared) > limit) {
+    throw tooLarge(limit);
+  }
+  if (!request.body) {
+    return null;
+  }
+  const reader = request.body.getReader();
+  let total = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined);
+        controller.error(tooLarge(limit));
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+};
+
 const decoder = new TextDecoder();
 
 export const decodeText = (bytes: Uint8Array): string => decoder.decode(bytes);

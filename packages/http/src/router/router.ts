@@ -9,6 +9,7 @@ import type {
 import { createRouteMatcher, extractParams } from './path-utils';
 import {
   decodeText,
+  limitBodyStream,
   parseFormData,
   parseJsonBody,
   readBodyBytes,
@@ -52,13 +53,68 @@ import { getDeclaredVersions } from '../versioning/metadata';
 import { DEFAULT_VERSIONING_OPTIONS, type HttpVersioningOptions } from '../versioning/options';
 import { UploadedFileHandle } from '../uploads/uploaded-file';
 import { SseResponse } from '../sse/sse-response';
+import {
+  resolveRouteOptions,
+  type HttpRouteOptions,
+  type RouteCorsPolicy,
+} from '../decorators/route-options';
+import { normalizeCorsOptions } from '../middleware/cors';
+
+/** Route options after normalization (`cors: false` becomes an empty list). */
+export interface ResolvedHttpRouteOptions {
+  idleTimeout?: number;
+  rawBody: boolean;
+  bodyLimit?: number;
+  /** Ordered CORS policies replacing the global one; `undefined` = use global. */
+  cors?: RouteCorsPolicy[];
+}
+
+/** A route selected for a request, reported by {@link Router.match} and `onMatch`. */
+export interface RouteMatch {
+  controller: ClassType;
+  handlerName: string;
+  /** The registered path pattern, e.g. `/registry/*path`. */
+  path: string;
+  method: string;
+  params: Record<string, string>;
+  version?: string;
+  options: ResolvedHttpRouteOptions;
+}
+
+export interface RouterHandleHooks {
+  /** Called once a route is selected, before the body is read and guards run. */
+  onMatch?(match: RouteMatch): void;
+}
 
 interface HandlerEntry {
   controllerInstance: unknown;
   controllerClass: ClassType;
   route: RouteDefinition;
   matcher: ReturnType<typeof createRouteMatcher>;
+  path: string;
+  options: ResolvedHttpRouteOptions;
 }
+
+const resolveEntryOptions = (
+  controllerClass: ClassType,
+  handlerName: string,
+): ResolvedHttpRouteOptions => {
+  const raw: HttpRouteOptions = resolveRouteOptions(controllerClass, handlerName);
+  const usesRawBody = getRouteArgsMetadata(controllerClass.prototype, handlerName).some(
+    (meta) => meta.type === 'rawBody',
+  );
+  let cors: RouteCorsPolicy[] | undefined;
+  if (raw.cors !== undefined) {
+    const list = raw.cors === false ? [] : Array.isArray(raw.cors) ? raw.cors : [raw.cors];
+    cors = list.map((entry) => (entry === 'global' ? entry : normalizeCorsOptions(entry)!));
+  }
+  return {
+    idleTimeout: raw.idleTimeout,
+    rawBody: Boolean(raw.rawBody) || usesRawBody,
+    bodyLimit: raw.bodyLimit,
+    cors,
+  };
+};
 
 export class Router {
   private readonly handlers = new Map<string, HandlerEntry[]>();
@@ -101,6 +157,14 @@ export class Router {
       const key = route.method.toUpperCase();
       const matcher = createRouteMatcher(fullPath);
 
+      const options = resolveEntryOptions(definition.controller, route.handlerName);
+      if (options.cors) {
+        this.routeCorsCount += 1;
+      }
+      if (options.bodyLimit !== undefined) {
+        this.largestRouteBodyLimit = Math.max(this.largestRouteBodyLimit, options.bodyLimit);
+      }
+
       const entry: HandlerEntry = {
         controllerInstance: instance,
         controllerClass: definition.controller,
@@ -111,6 +175,8 @@ export class Router {
             controllerVersions,
         },
         matcher,
+        path: fullPath,
+        options,
       };
 
       if (!this.handlers.has(key)) {
@@ -125,13 +191,58 @@ export class Router {
     this.middleware.push(middleware);
   }
 
-  async handle(request: Request, container: RequestContext['container']): Promise<Response> {
+  private routeCorsCount = 0;
+  private largestRouteBodyLimit = 0;
+
+  /** Whether any registered route carries its own CORS policy (`@Cors`). */
+  hasRouteCors(): boolean {
+    return this.routeCorsCount > 0;
+  }
+
+  /** The largest body limit any route accepts (global limits and `@BodyLimit`). */
+  getMaxBodyLimit(): number {
+    return Math.max(this.bodyLimits.body, this.bodyLimits.multipart, this.largestRouteBodyLimit);
+  }
+
+  /**
+   * Select the route for a request without running it. `method` overrides the
+   * request method (e.g. the `Access-Control-Request-Method` of a preflight).
+   *
+   * Ordering: the best API-version score wins; on a tie a route without a
+   * wildcard beats a catch-all (`/*path`) route; among catch-alls the longer
+   * literal prefix wins; otherwise the first registered route wins.
+   */
+  match(request: Request, method?: string): RouteMatch | null {
+    const found = this.findHandler(request, method);
+    return found ? this.toRouteMatch(found.handler, found.params, found.version) : null;
+  }
+
+  private toRouteMatch(
+    handler: HandlerEntry,
+    params: Record<string, string>,
+    version: string | undefined,
+  ): RouteMatch {
+    return {
+      controller: handler.controllerClass,
+      handlerName: handler.route.handlerName,
+      path: handler.path,
+      method: handler.route.method,
+      params,
+      version,
+      options: handler.options,
+    };
+  }
+
+  private findHandler(
+    request: Request,
+    methodOverride?: string,
+  ): { handler: HandlerEntry; params: Record<string, string>; version?: string } | null {
     const url = new URL(request.url);
-    const method = request.method.toUpperCase();
+    const method = (methodOverride ?? request.method).toUpperCase();
     const handlers = this.handlers.get(method);
 
     if (!handlers) {
-      return new Response('Not Found', { status: 404 });
+      return null;
     }
 
     const versioning = { ...DEFAULT_VERSIONING_OPTIONS, ...(this.options.versioning ?? {}) };
@@ -156,20 +267,57 @@ export class Router {
         continue;
       }
 
-      if (!bestMatch || score > bestMatch.score) {
+      if (!bestMatch || this.isMoreSpecific(handler, score, bestMatch.handler, bestMatch.score)) {
         bestMatch = { handler, params, score };
       }
     }
 
+    return bestMatch ? { handler: bestMatch.handler, params: bestMatch.params, version: requestVersion } : null;
+  }
+
+  /** Whether `candidate` should replace the current best match (see {@link match}). */
+  private isMoreSpecific(
+    candidate: HandlerEntry,
+    candidateScore: number,
+    current: HandlerEntry,
+    currentScore: number,
+  ): boolean {
+    if (candidateScore !== currentScore) {
+      return candidateScore > currentScore;
+    }
+    const candidateWild = candidate.matcher.wildcard !== undefined;
+    const currentWild = current.matcher.wildcard !== undefined;
+    if (candidateWild !== currentWild) {
+      return !candidateWild;
+    }
+    if (candidateWild) {
+      return candidate.matcher.staticPrefixLength > current.matcher.staticPrefixLength;
+    }
+    return false;
+  }
+
+  async handle(
+    request: Request,
+    container: RequestContext['container'],
+    hooks: RouterHandleHooks = {},
+  ): Promise<Response> {
+    const url = new URL(request.url);
+    const versioning = { ...DEFAULT_VERSIONING_OPTIONS, ...(this.options.versioning ?? {}) };
+    const bestMatch = this.findHandler(request);
+
     if (!bestMatch) {
       return new Response('Not Found', { status: 404 });
     }
+
+    const requestVersion = bestMatch.version;
 
     const controller = bestMatch.handler.controllerInstance as Record<string, unknown>;
     const callable = controller[bestMatch.handler.route.handlerName];
     if (typeof callable !== 'function') {
       return new Response('Not Found', { status: 404 });
     }
+
+    hooks.onMatch?.(this.toRouteMatch(bestMatch.handler, bestMatch.params, requestVersion));
 
     try {
       const response = await this.executePipeline({
@@ -461,7 +609,9 @@ export class Router {
     container: RequestContext['container'];
     version?: string;
   }): Promise<Response> {
-    const body = await this.readBody(request);
+    const body = handler.options.rawBody
+      ? undefined
+      : await this.readBody(request, handler.options.bodyLimit);
 
     const context: RequestContext = {
       request,
@@ -536,15 +686,15 @@ export class Router {
    * {@link readBodyBytes}, so no body larger than the configured limit is
    * buffered, even for unauthenticated requests (guards run after parsing).
    */
-  private async readBody(request: Request): Promise<unknown> {
+  private async readBody(request: Request, routeLimit?: number): Promise<unknown> {
     const contentType = request.headers.get('content-type') ?? '';
 
     if (contentType.includes('multipart/form-data')) {
-      const bytes = await readBodyBytes(request, this.bodyLimits.multipart);
+      const bytes = await readBodyBytes(request, routeLimit ?? this.bodyLimits.multipart);
       return this.readMultipartBody(await parseFormData(bytes, contentType));
     }
 
-    const bytes = await readBodyBytes(request, this.bodyLimits.body);
+    const bytes = await readBodyBytes(request, routeLimit ?? this.bodyLimits.body);
 
     if (contentType.includes('application/json')) {
       return parseJsonBody(bytes);
@@ -766,6 +916,7 @@ export class Router {
           meta,
           context,
           paramTypes[meta.index],
+          handler,
         );
 
         // Apply pipes to the parameter
@@ -848,9 +999,16 @@ export class Router {
     metadata: RouteArgMetadata,
     context: RequestContext,
     metatype: unknown,
+    handler: HandlerEntry,
   ): Promise<unknown> {
     const stringData = typeof metadata.data === 'string' ? metadata.data : undefined;
     switch (metadata.type) {
+      case 'rawBody': {
+        const limit = handler.options.bodyLimit ?? this.bodyLimits.body;
+        return stringData === 'stream'
+          ? limitBodyStream(context.request, limit)
+          : readBodyBytes(context.request, limit);
+      }
       case 'body':
         return this.transformBodyValue(
           stringData ? this.pickFromObject(context.body, stringData) : context.body,

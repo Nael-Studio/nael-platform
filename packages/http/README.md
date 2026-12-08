@@ -107,10 +107,46 @@ createHttpApplication(AppModule, {
 });
 ```
 
-`origin` accepts a string, array, `RegExp`, or `(origin) => boolean`. Preflight
+`origin` accepts a string, a `RegExp`, an array mixing both, or
+`(origin) => boolean`. A sandboxed iframe sends `Origin: null`; it is allowed
+only when `'null'` is listed (or accepted by your RegExp/function). Preflight
 `OPTIONS` is answered with 204 before routing. `credentials: true` combined with
 `origin: '*'` throws at config time. (GraphQL served through Apollo's own handler
 is not covered — front it with the HTTP app or configure CORS there.)
+
+#### Per-route CORS
+
+`@Cors()` on a controller or handler replaces `http.cors` for those routes
+(method wins over class). The global policy adds no headers to them, and a
+preflight whose path and `Access-Control-Request-Method` match such a route is
+answered from the route's policy. If the route's policy refuses the origin, the
+preflight falls through to routing with no CORS headers.
+
+```ts
+import { Cors } from '@nl-framework/http';
+
+const extensionCors = {
+  origin: [/^https:\/\/[a-z0-9-]+\.gallerycdn\.vsassets\.io$/, 'null'],
+  credentials: false,
+  headers: ['content-type', 'authorization'],
+  maxAge: 86400,
+};
+
+@Cors(extensionCors)                  // whole controller: non-credentialed, own origin list
+@Controller('/api/ado-extension')
+class ExtensionController {
+  @Get('/stream')
+  @Cors([extensionCors, 'global'])    // first policy allowing the Origin wins; 'global' = http.cors
+  stream() {}
+
+  @Get('/internal')
+  @Cors(false)                        // no CORS headers at all
+  internal() {}
+}
+```
+
+The `*` + `credentials: true` rule is checked when the decorator runs.
+`registerRoute(method, path, handler, { cors })` takes the same values.
 
 ### Security headers
 
@@ -168,6 +204,84 @@ events() {
   });
 }
 ```
+
+### Long-lived responses (idle timeout)
+
+Bun closes a connection that has been idle for `idleTimeout` seconds (10 by
+default), which cuts sparse streams and slow uploads. `@IdleTimeout(seconds)`
+(class or method) makes the framework call `server.timeout(request, seconds)`
+when the route is matched, before the body is read; `0` disables the timeout.
+
+```ts
+import { IdleTimeout } from '@nl-framework/http';
+
+@Get('/jobs/:id/log')
+@IdleTimeout(0)
+log() { /* long poll / chunked stream */ }
+```
+
+Any response with `Content-Type: text/event-stream` (including every
+`SseResponse`) gets `server.timeout(request, 0)` automatically, unless the route
+set its own `@IdleTimeout`.
+
+This needs the Bun server: `listen()` passes it. If you call `handle()` from
+your own `fetch`, pass it along:
+`fetch: (req, server) => app.handle(req, { server, clientAddress: server.requestIP(req)?.address })`.
+
+### Raw bodies and body limits
+
+By default the router reads and parses every body by `Content-Type` before the
+handler runs. `@RawBody()` turns that off for the route and injects the
+untouched body instead — for proxies, webhook signature checks, and uploads that
+must be forwarded byte for byte.
+
+```ts
+import { BodyLimit, RawBody } from '@nl-framework/http';
+
+@Put('/upload')
+@BodyLimit(64 * 1024 * 1024)
+upload(@RawBody() bytes: Uint8Array) {}               // buffered
+
+@Put('/forward')
+forward(@RawBody('stream') body: ReadableStream<Uint8Array> | null) {} // streamed
+```
+
+Both modes enforce the route's limit (`@BodyLimit`, else `http.bodyLimit`): a
+`Content-Length` over it is refused with 413 before reading, and a chunked body
+that goes over it fails with `PayloadTooLargeException` (413) as soon as the
+limit is passed. `@Body()` is `undefined` on raw routes. `@Req()` also gives the
+unread `Request`, but reading it directly bypasses the per-route limit (Bun's
+`maxRequestBodySize` still applies).
+
+`@BodyLimit(bytes)` works on parsed routes too, replacing both `bodyLimit` and
+`multipartBodyLimit` for that route. `listen()` sets Bun's `maxRequestBodySize`
+to the largest limit in use. For `registerRoute()`, pass
+`{ rawBody: true, bodyLimit }` in the options.
+
+### Wildcard routes
+
+A trailing `/*name` segment matches the rest of the path, slashes included,
+and exposes it as `params.name`. `@All()` routes every HTTP method to a handler.
+
+```ts
+@Controller('/registry')
+class RegistryController {
+  @All('/*path')
+  proxy(@Param('path') path: string, @Req() request: Request) {}
+}
+// PUT /registry/maven/com/acme/lib/1.0/lib-1.0.jar -> path = 'maven/com/acme/lib/1.0/lib-1.0.jar'
+```
+
+- The wildcard must be the last segment and match at least one character
+  (`/registry` and `/registry/` do not match `/registry/*path`). A bare `/*`
+  exposes the remainder as `params['*']`.
+- The value is decoded per segment; an encoded slash (`%2F`) stays encoded so
+  segment boundaries survive. Use `new URL(request.url).pathname` for the exact
+  bytes the client sent.
+- Route selection is deterministic: the best API-version match wins; on a tie
+  any static or `:param` route beats a catch-all; among catch-alls the longer
+  literal prefix wins (`/registry/maven/*rest` beats `/registry/*path`);
+  otherwise the first registered route wins.
 
 ## License
 

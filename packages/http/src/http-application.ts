@@ -7,7 +7,6 @@ import {
   createRequestContextData,
 } from '@nl-framework/core';
 import { Logger, LoggerFactory } from '@nl-framework/logger';
-import { resolveBodyLimits } from './router/body-reader';
 import { setClientAddress } from './client-address';
 import { Router } from './router/router';
 import type { MiddlewareHandler, HttpMethod, RequestContext } from './interfaces/http';
@@ -21,7 +20,10 @@ import {
   isPreflight,
   buildPreflightResponse,
   applyCorsHeaders,
+  resolveAllowedOrigin,
 } from './middleware/cors';
+import { defineRouteOptions, type HttpRouteOptions, type RouteCorsPolicy } from './decorators/route-options';
+import type { RouteMatch } from './router/router';
 import {
   type SecurityOptions,
   normalizeSecurityOptions,
@@ -53,6 +55,25 @@ export interface HttpServerOptions {
 }
 
 export interface HttpApplicationOptions extends ApplicationOptions, HttpServerOptions { }
+
+/** The part of Bun's `Server` that `handle()` uses. */
+export interface HttpServerHandle {
+  /** Bun's per-request idle timeout override (`0` disables it). */
+  timeout(request: Request, seconds: number): void;
+}
+
+/** Per-request options for {@link HttpApplication.handle}. */
+export interface HttpHandleOptions {
+  /** The peer's socket address (see `getClientAddress`). */
+  clientAddress?: string;
+  /**
+   * The Bun server the request arrived on. When given, `@IdleTimeout()` routes
+   * and Server-Sent Events responses adjust the request's idle timeout through
+   * `server.timeout()`. `listen()` passes it; a custom `fetch` wrapper should
+   * pass its `server` argument.
+   */
+  server?: HttpServerHandle;
+}
 
 const createDynamicRouteController = (
   className: string,
@@ -175,8 +196,9 @@ export class HttpApplication {
     method: HttpMethod,
     path: string,
     handler: (context: RequestContext) => unknown | Promise<unknown>,
-    options: { public?: boolean } = {},
+    options: { public?: boolean } & HttpRouteOptions = {},
   ): void {
+    const { public: isPublic, ...routeOptions } = options;
     const handlerName = `__custom_route_${++this.customRouteCounter}`;
     const routeDefinition = {
       method,
@@ -187,10 +209,11 @@ export class HttpApplication {
     const className = `CustomRouteController_${this.customRouteCounter}`;
     const DynamicController = createDynamicRouteController(className, handlerName, handler);
 
-    if (options.public) {
+    if (isPublic) {
       Reflect.defineMetadata(PUBLIC_ROUTE_METADATA_KEY, true, DynamicController.prototype, handlerName);
       Reflect.defineMetadata(PUBLIC_ROUTE_METADATA_KEY, true, DynamicController, handlerName);
     }
+    defineRouteOptions(DynamicController, handlerName, routeOptions);
 
     const controllerInstance = new DynamicController();
 
@@ -214,19 +237,36 @@ export class HttpApplication {
    *
    * `options.clientAddress` records the peer's socket address (see
    * `getClientAddress`); `listen()` supplies it from Bun, and adapters that
-   * call `handle()` directly can pass their own.
+   * call `handle()` directly can pass their own. `options.server` enables
+   * per-route idle timeouts (see {@link HttpHandleOptions.server}).
    */
-  async handle(request: Request, options: { clientAddress?: string } = {}): Promise<Response> {
+  async handle(request: Request, options: HttpHandleOptions = {}): Promise<Response> {
     if (options.clientAddress) {
       setClientAddress(request, options.clientAddress);
     }
     await this.routeRegistrarPromise;
 
+    // CORS policy for this request: `undefined` = the global `http.cors`,
+    // `null` = none, otherwise a policy chosen from the route's `@Cors()`.
+    let cors: CorsOptions | null | undefined;
+
     // Short-circuit CORS preflight before any routing/DI work.
-    if (this.corsOptions && isPreflight(request)) {
-      const preflight = buildPreflightResponse(this.corsOptions, request);
-      if (preflight) {
-        return this.finalizeResponse(request, preflight);
+    if (isPreflight(request)) {
+      if (this.router.hasRouteCors()) {
+        const target = this.router.match(
+          request,
+          request.headers.get('access-control-request-method') ?? undefined,
+        );
+        if (target?.options.cors) {
+          cors = this.selectRouteCors(target.options.cors, request);
+        }
+      }
+      const policy = cors === undefined ? this.corsOptions : cors;
+      if (policy) {
+        const preflight = buildPreflightResponse(policy, request);
+        if (preflight) {
+          return this.finalizeResponse(request, preflight, cors);
+        }
       }
     }
 
@@ -238,6 +278,17 @@ export class HttpApplication {
       }
     }
 
+    let matched: RouteMatch | undefined;
+    const onMatch = (match: RouteMatch): void => {
+      matched = match;
+      if (match.options.cors) {
+        cors = this.selectRouteCors(match.options.cors, request);
+      }
+      if (match.options.idleTimeout !== undefined) {
+        this.setIdleTimeout(options.server, request, match.options.idleTimeout);
+      }
+    };
+
     const contextId = this.context.createContextId('http');
     const url = new URL(request.url);
     const requestContext = createRequestContextData({
@@ -247,27 +298,73 @@ export class HttpApplication {
     });
     try {
       const response = await AmbientRequestContext.run(requestContext, () =>
-        this.router.handle(request, {
-          resolve: <T>(token: Token<T>) => this.context.get(token, { contextId }),
-        }),
+        this.router.handle(
+          request,
+          { resolve: <T>(token: Token<T>) => this.context.get(token, { contextId }) },
+          { onMatch },
+        ),
       );
+      // A Server-Sent Events stream writes sparsely; unless the route set its
+      // own idle timeout, keep Bun from closing it between frames.
+      if (
+        matched?.options.idleTimeout === undefined &&
+        response.headers.get('content-type')?.startsWith('text/event-stream')
+      ) {
+        this.setIdleTimeout(options.server, request, 0);
+      }
       // Echo the correlation id so clients (and downstream services) can trace it.
       try {
         response.headers.set('x-request-id', requestContext.requestId);
       } catch {
         // Some responses (e.g. redirects) carry immutable headers — echo is best effort.
       }
-      return this.finalizeResponse(request, response);
+      return this.finalizeResponse(request, response, cors);
     } finally {
       this.context.releaseContext(contextId);
     }
   }
 
-  /** Apply CORS + security response headers to an outgoing response. */
-  private finalizeResponse(request: Request, response: Response): Response {
+  /**
+   * Pick the first of a route's CORS policies that allows the request origin
+   * (`'global'` stands for `http.cors`); `null` when none does.
+   */
+  private selectRouteCors(policies: RouteCorsPolicy[], request: Request): CorsOptions | null {
+    const origin = request.headers.get('origin');
+    for (const entry of policies) {
+      const policy = entry === 'global' ? this.corsOptions : entry;
+      if (policy && resolveAllowedOrigin(policy, origin) !== null) {
+        return policy;
+      }
+    }
+    return null;
+  }
+
+  private setIdleTimeout(server: HttpServerHandle | undefined, request: Request, seconds: number): void {
+    if (!server || typeof server.timeout !== 'function') {
+      return;
+    }
+    try {
+      server.timeout(request, seconds);
+    } catch (error) {
+      this.logger.warn('Could not set the request idle timeout', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * Apply CORS + security response headers to an outgoing response. `cors`
+   * overrides the global policy (`null` = no CORS headers).
+   */
+  private finalizeResponse(
+    request: Request,
+    response: Response,
+    cors: CorsOptions | null | undefined = undefined,
+  ): Response {
     let result = response;
-    if (this.corsOptions) {
-      result = applyCorsHeaders(this.corsOptions, request, result);
+    const corsPolicy = cors === undefined ? this.corsOptions : cors;
+    if (corsPolicy) {
+      result = applyCorsHeaders(corsPolicy, request, result);
     }
     if (this.securityOptions) {
       result = applySecurityHeaders(this.securityOptions, result);
@@ -280,15 +377,14 @@ export class HttpApplication {
     const listenPort = port ?? this.options.port ?? 3000;
     const hostname = this.options.host ?? '0.0.0.0';
 
-    const limits = resolveBodyLimits(this.options);
     this.server = Bun.serve({
       port: listenPort,
       hostname,
       // Bun refuses anything over this before the handler runs; the router then
-      // applies the per-content-type limit.
-      maxRequestBodySize: Math.max(limits.body, limits.multipart),
+      // applies the per-content-type (or per-route `@BodyLimit`) limit.
+      maxRequestBodySize: this.router.getMaxBodyLimit(),
       fetch: (request, server) =>
-        this.handle(request, { clientAddress: server.requestIP(request)?.address }),
+        this.handle(request, { clientAddress: server.requestIP(request)?.address, server }),
     });
 
     const actualHost = this.server.hostname ?? hostname;

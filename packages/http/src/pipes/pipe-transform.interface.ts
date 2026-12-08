@@ -5,7 +5,7 @@ export interface PipeTransform<T = any, R = any> {
 }
 
 export interface ArgumentMetadata {
-  type: 'body' | 'query' | 'param' | 'custom' | 'headers' | 'request' | 'context';
+  type: 'body' | 'rawBody' | 'query' | 'param' | 'custom' | 'headers' | 'request' | 'context';
   metatype?: any;
   data?: unknown;
 }

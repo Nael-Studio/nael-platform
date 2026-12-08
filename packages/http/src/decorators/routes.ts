@@ -62,6 +62,26 @@ export const Delete = createRouteDecorator('DELETE');
 export const Options = createRouteDecorator('OPTIONS');
 export const Head = createRouteDecorator('HEAD');
 
+const ALL_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+
+/**
+ * Route every HTTP method on `path` to the handler (e.g. a proxy). A CORS
+ * preflight is still answered by the CORS layer before routing when a policy
+ * allows its origin; other `OPTIONS` requests reach the handler.
+ */
+export const All =
+  (path = ''): MethodDecorator =>
+    ((targetOrValue: unknown, maybeContext?: unknown, descriptor?: PropertyDescriptor) => {
+      for (const method of ALL_METHODS) {
+        (createRouteDecorator(method)(path) as (...args: unknown[]) => unknown)(
+          targetOrValue,
+          maybeContext,
+          descriptor,
+        );
+      }
+      return isStage3Context(maybeContext) ? targetOrValue : descriptor;
+    }) as MethodDecorator;
+
 export const getRouteDefinitions = (target: object): RouteDefinition[] =>
   ((getMetadata(ROUTE_METADATA_KEY, target) as RouteDefinition[]) ?? []).map((route) => ({
     ...route,

@@ -5,6 +5,7 @@ import type { GuardToken } from './guards/types';
 import { markGuardToken } from './guards/utils';
 import type { InterceptorToken } from './interceptors/types';
 import { markInterceptorToken } from './interceptors/utils';
+import type { HttpRouteOptions } from './decorators/route-options';
 
 const GLOBAL_REGISTRARS_KEY = Symbol.for('nl:http:route-registrars');
 const GLOBAL_GUARDS_KEY = Symbol.for('nl:http:guards');
@@ -24,8 +25,12 @@ export interface HttpRouteRegistrationApi {
     method: HttpMethod,
     path: string,
     handler: (context: RequestContext) => unknown | Promise<unknown>,
-    /** `public: true` marks the route as exempt from auth guards (like `@Public()`). */
-    options?: { public?: boolean },
+    /**
+     * `public: true` marks the route as exempt from auth guards (like `@Public()`).
+     * `idleTimeout`, `rawBody`, `bodyLimit` and `cors` work like the
+     * `@IdleTimeout`, `@RawBody`, `@BodyLimit` and `@Cors` decorators.
+     */
+    options?: { public?: boolean } & HttpRouteOptions,
   ): void;
   resolve<T>(token: Token<T>): Promise<T>;
 }
