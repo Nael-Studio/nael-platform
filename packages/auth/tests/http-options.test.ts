@@ -45,7 +45,8 @@ describe('normalizeBetterAuthHttpOptions', () => {
       'access-control-request-method': 'POST',
     });
 
-    expect(normalized.cors.allowOrigin(context)).toBe('https://example.com');
+    // Deny by default: no origin is allowed unless configured.
+    expect(normalized.cors.allowOrigin(context)).toBeNull();
     expect(normalized.cors.allowHeaders(context)).toBe('x-custom-header');
     expect(normalized.cors.allowMethods(context)).toBe('POST');
     expect(normalized.cors.allowCredentials).toBe(true);
@@ -110,5 +111,48 @@ describe('normalizeBetterAuthHttpOptions', () => {
 
     expect(normalized.trustedProxy.hosts).toBeNull();
     expect(normalized.trustedProxy.protocols).toEqual(['http', 'https']);
+  });
+});
+
+describe('normalizeBetterAuthHttpOptions allowOrigin', () => {
+  it('echoes only origins in an allowlist', () => {
+    const normalized = normalizeBetterAuthHttpOptions({
+      cors: { allowOrigin: ['https://app.example.com/', 'https://Admin.example.com'] },
+    });
+    expect(
+      normalized.cors.allowOrigin(createContext({ origin: 'https://app.example.com' })),
+    ).toBe('https://app.example.com');
+    expect(
+      normalized.cors.allowOrigin(createContext({ origin: 'https://admin.example.com' })),
+    ).toBe('https://admin.example.com');
+    expect(
+      normalized.cors.allowOrigin(createContext({ origin: 'https://evil.example.com' })),
+    ).toBeNull();
+    expect(normalized.cors.allowOrigin(createContext())).toBeNull();
+  });
+
+  it('treats a falsy function result as not allowed instead of "*"', () => {
+    const normalized = normalizeBetterAuthHttpOptions({
+      cors: { allowOrigin: () => undefined },
+    });
+    expect(normalized.cors.allowOrigin(createContext({ origin: 'https://x.test' }))).toBeNull();
+  });
+
+  it('refuses "*" together with credentials', () => {
+    expect(() =>
+      normalizeBetterAuthHttpOptions({ cors: { allowOrigin: '*' } }),
+    ).toThrow(/allowCredentials/);
+    expect(() =>
+      normalizeBetterAuthHttpOptions({ cors: { allowOrigin: ['*'] } }),
+    ).toThrow();
+    const normalized = normalizeBetterAuthHttpOptions({
+      cors: { allowOrigin: '*', allowCredentials: false },
+    });
+    expect(normalized.cors.allowOrigin(createContext({ origin: 'https://x.test' }))).toBe('*');
+    expect(
+      normalizeBetterAuthHttpOptions({ cors: { allowOrigin: () => '*' } }).cors.allowOrigin(
+        createContext({ origin: 'https://x.test' }),
+      ),
+    ).toBeNull();
   });
 });

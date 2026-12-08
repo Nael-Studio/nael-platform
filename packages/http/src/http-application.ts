@@ -299,8 +299,8 @@ export class HttpApplication {
       try {
         await registrar({
           logger: this.logger,
-          registerRoute: (method, path, handler) =>
-            this.registerRouteHandler(method, path, handler),
+          registerRoute: (method, path, handler, routeOptions) =>
+            this.registerRouteHandler(method, path, handler, routeOptions),
           resolve: <T>(token: Token<T>) => this.context.get(token),
         });
       } catch (error) {

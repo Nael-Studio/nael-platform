@@ -7,7 +7,7 @@ import {
   createHttpApplication,
 } from '@nl-framework/http';
 import { Public, getRequestAuth } from '../src/index';
-import { AuthGuard, registerAuthGuard, resetAuthGuard } from '../src/http/guard';
+import { AuthGuard, isWithinAuthPrefix, registerAuthGuard, resetAuthGuard } from '../src/http/guard';
 import { normalizeBetterAuthHttpOptions } from '../src/http/options';
 import { BetterAuthService } from '../src/service';
 import type { BetterAuthSessionPayload } from '../src/types';
@@ -55,6 +55,15 @@ class SecureController {
   }
 }
 
+// Shares the `/api/auth` text prefix but is NOT a Better Auth route.
+@Controller('api/authors')
+class AuthorsController {
+  @Get()
+  list() {
+    return { authors: [] };
+  }
+}
+
 @Controller('open')
 class PublicController {
   @Public()
@@ -84,7 +93,7 @@ const loggerFactoryStub = {
 } as unknown as LoggerFactory;
 
 @Module({
-  controllers: [SecureController, PublicController],
+  controllers: [SecureController, PublicController, AuthorsController],
   providers: [
     { provide: GuardStubService, useValue: guardStub },
     { provide: BetterAuthService, useValue: guardStub as unknown as BetterAuthService },
@@ -117,6 +126,18 @@ describe('Auth guard', () => {
       const response = await fetch(`http://127.0.0.1:${server.port}/secure`);
       expect(response.status).toBe(401);
       expect(response.headers.get('content-type')).toBe('application/json');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not exempt routes that merely share the auth prefix text', async () => {
+    const app = await createHttpApplication(GuardTestModule, { port: 0 });
+    const server = await app.listen();
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/authors`);
+      expect(response.status).toBe(401);
     } finally {
       await app.close();
     }
@@ -252,5 +273,15 @@ describe('Auth guard forwarded header handling', () => {
 
     expect(result instanceof Response).toBe(true);
     expect(service.lastRequest?.url).toBe('https://app.example.com/graphql');
+  });
+});
+
+describe('isWithinAuthPrefix', () => {
+  it('matches the prefix and paths beneath it only', () => {
+    expect(isWithinAuthPrefix('/api/auth', '/api/auth')).toBe(true);
+    expect(isWithinAuthPrefix('/api/auth/sign-in/email', '/api/auth')).toBe(true);
+    expect(isWithinAuthPrefix('/api/authors', '/api/auth')).toBe(false);
+    expect(isWithinAuthPrefix('/api/auth-admin/users', '/api/auth')).toBe(false);
+    expect(isWithinAuthPrefix('/anything', '/')).toBe(false);
   });
 });

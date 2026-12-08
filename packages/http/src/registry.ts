@@ -24,6 +24,8 @@ export interface HttpRouteRegistrationApi {
     method: HttpMethod,
     path: string,
     handler: (context: RequestContext) => unknown | Promise<unknown>,
+    /** `public: true` marks the route as exempt from auth guards (like `@Public()`). */
+    options?: { public?: boolean },
   ): void;
   resolve<T>(token: Token<T>): Promise<T>;
 }

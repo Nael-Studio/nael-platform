@@ -77,6 +77,7 @@ describe('BetterAuth HTTP route registration', () => {
     const service = new StubBetterAuthService();
     const options = normalizeBetterAuthHttpOptions({
       prefix: '/auth/custom',
+      cors: { allowOrigin: ['https://app.test', 'https://api.test'] },
     });
 
     registerBetterAuthHttpRoutes(service as unknown as BetterAuthService, options);
@@ -88,6 +89,7 @@ describe('BetterAuth HTTP route registration', () => {
       method: string;
       path: string;
       handler: (context: RequestContext) => Promise<Response> | Response;
+      routeOptions?: { public?: boolean };
     }> = [];
 
     const api: HttpRouteRegistrationApi = {
@@ -96,8 +98,9 @@ describe('BetterAuth HTTP route registration', () => {
         method,
         path,
         handler: (context: RequestContext) => Promise<Response> | Response,
+        routeOptions,
       ) => {
-        registeredRoutes.push({ method, path, handler });
+        registeredRoutes.push({ method, path, handler, routeOptions });
       },
       resolve: async () => {
         throw new Error('not implemented');
@@ -116,6 +119,9 @@ describe('BetterAuth HTTP route registration', () => {
         'OPTIONS /auth/custom/session',
       ]),
     );
+
+    // Better Auth routes are registered as public so auth guards never need a path check.
+    expect(registeredRoutes.every((route) => route.routeOptions?.public === true)).toBe(true);
 
     const postHandler = registeredRoutes.find((route) => route.method === 'POST');
     expect(postHandler).toBeDefined();
@@ -180,7 +186,7 @@ describe('BetterAuth HTTP route registration', () => {
 
   it('returns 400 when request body cannot be serialized', async () => {
     const service = new StubBetterAuthService();
-    const options = normalizeBetterAuthHttpOptions();
+    const options = normalizeBetterAuthHttpOptions({ cors: { allowOrigin: ['https://app.test'] } });
 
     registerBetterAuthHttpRoutes(service as unknown as BetterAuthService, options);
 
@@ -288,5 +294,73 @@ describe('BetterAuth HTTP route registration', () => {
     expect(service.handled[0].url).toBe(
       'https://public.example.com:8080/api/auth/sign-up/email',
     );
+  });
+});
+
+describe('BetterAuth HTTP CORS hardening', () => {
+  beforeEach(() => {
+    clearHttpRouteRegistrars();
+  });
+
+  const collectRoutes = async (options: ReturnType<typeof normalizeBetterAuthHttpOptions>) => {
+    const service = new StubBetterAuthService();
+    registerBetterAuthHttpRoutes(service as unknown as BetterAuthService, options);
+    const routes: Array<{
+      method: string;
+      handler: (context: RequestContext) => Promise<Response> | Response;
+    }> = [];
+    const api: HttpRouteRegistrationApi = {
+      logger: new Logger({ context: 'Test' }),
+      registerRoute: (method, _path, handler) => {
+        routes.push({
+          method,
+          handler: handler as (context: RequestContext) => Promise<Response> | Response,
+        });
+      },
+      resolve: async () => {
+        throw new Error('not implemented');
+      },
+    };
+    await listHttpRouteRegistrars()[0]!(api);
+    return routes;
+  };
+
+  it('does not grant CORS to arbitrary origins by default', async () => {
+    const routes = await collectRoutes(normalizeBetterAuthHttpOptions());
+    const post = routes.find((route) => route.method === 'POST')!;
+    const response = await post.handler(
+      createContext({ headers: new Headers({ origin: 'https://evil.example' }) }),
+    );
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(response.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+
+    const preflight = routes.find((route) => route.method === 'OPTIONS')!;
+    const preflightResponse = await preflight.handler(
+      createContext({
+        request: new Request('http://localhost/api/auth/session', {
+          method: 'OPTIONS',
+          headers: new Headers({
+            origin: 'https://evil.example',
+            'access-control-request-method': 'POST',
+          }),
+        }),
+      }),
+    );
+    expect(preflightResponse.status).toBe(204);
+    expect(preflightResponse.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(preflightResponse.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+    expect(preflightResponse.headers.get('Access-Control-Allow-Methods')).toBeNull();
+  });
+
+  it('sends no wildcard when a custom allowOrigin function returns a falsy value', async () => {
+    const routes = await collectRoutes(
+      normalizeBetterAuthHttpOptions({ cors: { allowOrigin: () => null } }),
+    );
+    const post = routes.find((route) => route.method === 'POST')!;
+    const response = await post.handler(
+      createContext({ headers: new Headers({ origin: 'https://evil.example' }) }),
+    );
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(response.headers.get('Access-Control-Allow-Credentials')).toBeNull();
   });
 });
