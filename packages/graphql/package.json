@@ -39,5 +39,10 @@
     "class-validator": "^0.14.0",
     "graphql": "^16.11.0",
     "graphql-ws": "^5.16.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/graphql"
   }
 }

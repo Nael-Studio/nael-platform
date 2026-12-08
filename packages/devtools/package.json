@@ -38,5 +38,10 @@
     "@nl-framework/scheduler": {
       "optional": true
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/devtools"
   }
 }

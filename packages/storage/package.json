@@ -22,5 +22,10 @@
   "peerDependencies": {
     "@nl-framework/logger": "^0.6.0"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/storage"
+  }
 }

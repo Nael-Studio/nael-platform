@@ -36,5 +36,10 @@
     "@nl-framework/orm": "^0.6.0",
     "yaml": "^2.8.0",
     "zod": "^4.6.6"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/mcp-server"
   }
 }

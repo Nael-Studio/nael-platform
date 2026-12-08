@@ -1,27 +1,31 @@
 # syntax=docker/dockerfile:1.7
 
-FROM oven/bun:latest AS builder
+FROM oven/bun:1.3.5 AS builder
 
 WORKDIR /app
 
 # Copy repository source
 COPY . .
 
-# Install dependencies and build the MCP server
+# The workspace installs every dependency into the root node_modules, so there
+# is no per-package node_modules to copy. Bundle each entrypoint into a
+# self-contained file instead; the image then needs no node_modules at all.
 RUN bun install --frozen-lockfile \
-  && bun run --cwd packages/mcp-server build \
-  && bun install --cwd packages/mcp-server --frozen-lockfile --production
+  && bun build \
+    packages/mcp-server/src/index.ts \
+    packages/mcp-server/src/sse-server.ts \
+    packages/mcp-server/src/streamable-server.ts \
+    --target bun \
+    --outdir /out/dist
 
-FROM oven/bun:latest AS runner
+FROM oven/bun:1.3.5 AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Copy the compiled application and production dependencies
-COPY --from=builder /app/packages/mcp-server/dist ./dist
-COPY --from=builder /app/packages/mcp-server/package.json ./package.json
-COPY --from=builder /app/packages/mcp-server/node_modules ./node_modules
+COPY --from=builder /out/dist ./dist
 
+USER bun
 EXPOSE 3000
 
 # Default to the SSE server; override with another entrypoint if needed

@@ -4,15 +4,25 @@ on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+'
+  # Publish (or retry) an existing release tag with the workflow on the
+  # selected branch, e.g. after fixing publish credentials.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (MAJOR.MINOR.PATCH)
+        required: true
+        type: string
 
 env:
   BUN_VERSION: 1.3.5
-  NODE_VERSION: 20
+  # Trusted publishing (OIDC) needs npm >= 11.5.1, which ships with Node 24.
+  NODE_VERSION: 24
   NPM_REGISTRY_URL: https://registry.npmjs.org/
 
 permissions:
   contents: read
-  packages: write
+  # Lets npm exchange a GitHub OIDC token for a short-lived publish credential.
+  id-token: write
 
 jobs:
   publish:
@@ -22,6 +32,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -57,8 +69,11 @@ jobs:
 
       - name: Determine release version
         id: release
+        env:
+          # Passed through env rather than interpolated into the script.
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          VERSION="${GITHUB_REF_NAME}"
+          VERSION="${RELEASE_TAG}"
           if ! echo "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::Tag ${VERSION} is not a valid semantic version (expected MAJOR.MINOR.PATCH)" >&2
             exit 1
@@ -94,13 +109,15 @@ jobs:
         run: bun run scripts/build-all.ts
 
       - name: Publish packages to npm
+        # Packages publish through npm trusted publishing: each package names this
+        # repository and workflow as a trusted publisher on npmjs.com, and npm
+        # mints a short-lived credential from the job's OIDC token, adding
+        # provenance automatically. NPM_TOKEN is only a fallback for packages not
+        # yet configured; npm prefers OIDC whenever it is available.
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "${NODE_AUTH_TOKEN}" ]; then
-            echo "::error::Missing npm token. Configure NPM_TOKEN secret." >&2
-            exit 1
-          fi
+          npm --version
 
           VERSION="${{ steps.release.outputs.version }}"
 

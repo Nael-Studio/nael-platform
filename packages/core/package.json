@@ -34,5 +34,10 @@
     "ioredis": "^5.8.2",
     "reflect-metadata": "^0.2.2",
     "yaml": "^2.8.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/core"
   }
 }
