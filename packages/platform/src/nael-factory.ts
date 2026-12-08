@@ -197,7 +197,11 @@ class NaelPlatformApplication implements NaelApplication {
         if (upgrade !== null) {
           return upgrade;
         }
-        return httpApp.handle(request, { clientAddress: srv.requestIP(request)?.address });
+        return httpApp.handle(request, {
+          clientAddress: srv.requestIP(request)?.address,
+          // Lets per-route idle timeouts and SSE streams adjust this request.
+          server: srv,
+        });
       },
       websocket: handlers.websocket,
     } as unknown as Parameters<typeof server.reload>[0]);
