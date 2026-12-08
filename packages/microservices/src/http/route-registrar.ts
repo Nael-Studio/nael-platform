@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import type { ClassType } from '@nl-framework/core';
 import type { Logger } from '@nl-framework/logger';
 import type { HttpRouteRegistrar, HttpRouteRegistrationApi } from '@nl-framework/http';
@@ -32,11 +32,18 @@ export interface MicroserviceRouteRegistrarOptions {
 
 export const DAPR_API_TOKEN_HEADER = 'dapr-api-token';
 
-const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
-
-/** Constant-time comparison that does not leak the expected token's length. */
-const tokensMatch = (provided: string | null, expected: Buffer): boolean =>
-  provided !== null && timingSafeEqual(digest(provided), expected);
+/**
+ * Constant-time comparison of the provided token against the expected bytes.
+ * Only the length check can short-circuit, which reveals the token's length
+ * at most, never its content.
+ */
+const tokensMatch = (provided: string | null, expected: Buffer): boolean => {
+  if (provided === null) {
+    return false;
+  }
+  const candidate = Buffer.from(provided, 'utf8');
+  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+};
 
 const unauthorized = (): Response =>
   new Response(JSON.stringify({ message: 'Unauthorized' }), {
@@ -66,7 +73,7 @@ export const createMicroserviceRouteRegistrar = (
           'For local development only, pass `allowUnauthenticated: true`.',
       );
     }
-    const expected = token ? digest(token) : null;
+    const expected = token ? Buffer.from(token, 'utf8') : null;
     const isAuthorized = (request: Request): boolean =>
       expected === null || tokensMatch(request.headers.get(DAPR_API_TOKEN_HEADER), expected);
 

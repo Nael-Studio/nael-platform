@@ -113,6 +113,9 @@ describe('createMicroserviceRouteRegistrar', () => {
     expect(missing.status).toBe(401);
     const wrong = (await handler!(ctx({ id: 5 }, { 'dapr-api-token': 'nope' }))) as Response;
     expect(wrong.status).toBe(401);
+    const sameLength = 'x'.repeat(TOKEN.length);
+    const forged = (await handler!(ctx({ id: 5 }, { 'dapr-api-token': sameLength }))) as Response;
+    expect(forged.status).toBe(401);
   });
 
   it('rejects events without the sidecar token and does not run the handler', async () => {
