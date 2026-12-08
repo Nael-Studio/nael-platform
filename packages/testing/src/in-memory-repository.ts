@@ -898,7 +898,9 @@ export class InMemoryRepository<T extends object>
 
   private prepareForInsert(doc: Partial<T>): StoredDocument {
     const now = new Date();
-    const prepared = cloneValue(doc as Record<string, unknown>);
+    // Stored as a plain object, like MongoRepository does: a model whose `id`
+    // is a getter on its prototype must not make the assignment below throw.
+    const prepared: StoredDocument = { ...cloneValue(doc as Record<string, unknown>) };
 
     let id: string;
     if (typeof prepared.id === 'string' && prepared.id.length > 0) {
