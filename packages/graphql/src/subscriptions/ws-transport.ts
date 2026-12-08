@@ -1,6 +1,7 @@
 import type { WebSocketHandler, ServerWebSocket } from 'bun';
 import type { ExecutionArgs, GraphQLSchema, ValidationRule } from 'graphql';
-import { execute, subscribe, validate } from 'graphql';
+import { GraphQLError, execute, getOperationAST, parse, subscribe, validate } from 'graphql';
+import type { DocumentNode } from 'graphql';
 import { makeServer, type ServerOptions, GRAPHQL_TRANSPORT_WS_PROTOCOL } from 'graphql-ws';
 
 /** Per-connection state carried on Bun's `ServerWebSocket.data`. */
@@ -60,8 +61,55 @@ export const isWebSocketOriginAllowed = (
 /** Close code sent when a socket's `Origin` is not allowed. */
 export const GRAPHQL_WS_FORBIDDEN_ORIGIN_CODE = 4403;
 
+/**
+ * Which operations a subscription socket runs.
+ *
+ * - `'subscription-only'` (default): only `subscription` operations. A
+ *   `subscribe` message carrying a query or mutation is answered with the
+ *   protocol's per-operation `error` message and never executed, so queries and
+ *   mutations stay on HTTP where CORS, body limits and HTTP guards apply. A
+ *   socket authenticates once from the upgrade's cookies and browsers apply no
+ *   CORS to it, so letting it run mutations widens what a stolen or hijacked
+ *   socket can do.
+ * - `'all'`: any operation (the full `graphql-transport-ws` behaviour).
+ */
+export type GraphqlWsOperations = 'subscription-only' | 'all';
+
+/** Error message sent when a non-subscription operation is refused on the socket. */
+export const GRAPHQL_WS_SUBSCRIPTION_ONLY_MESSAGE =
+  'Only subscriptions can run over the GraphQL WebSocket. Send queries and mutations over HTTP.';
+
+/**
+ * Refusal for a `subscribe` payload under `'subscription-only'`, or `undefined`
+ * when it may run. A document that does not parse, or whose operation cannot be
+ * determined (e.g. several operations and no `operationName`), is refused too:
+ * nothing is executed unless it is unambiguously a subscription.
+ */
+export const refuseNonSubscriptionOperation = (payload: {
+  query?: unknown;
+  operationName?: unknown;
+}): readonly GraphQLError[] | undefined => {
+  if (typeof payload.query !== 'string') {
+    return [new GraphQLError(GRAPHQL_WS_SUBSCRIPTION_ONLY_MESSAGE)];
+  }
+  let document: DocumentNode;
+  try {
+    document = parse(payload.query);
+  } catch (error) {
+    return [error instanceof GraphQLError ? error : new GraphQLError(String(error))];
+  }
+  const operationName =
+    typeof payload.operationName === 'string' ? payload.operationName : undefined;
+  const operation = getOperationAST(document, operationName)?.operation;
+  return operation === 'subscription'
+    ? undefined
+    : [new GraphQLError(GRAPHQL_WS_SUBSCRIPTION_ONLY_MESSAGE)];
+};
+
 export interface GraphqlWsHandlersOptions {
   schema: GraphQLSchema;
+  /** Operations the socket runs. Defaults to `'subscription-only'`. */
+  operations?: GraphqlWsOperations;
   /**
    * Origins allowed to open a socket. Defaults to same-origin only (the
    * `Origin` header must match the request's `Host`). See
@@ -111,6 +159,16 @@ export const createGraphqlWsHandlers = (
           validate: (schema, document) => validate(schema, document, options.validationRules),
         }
       : {}),
+    ...(options.operations === 'all'
+      ? {}
+      : {
+          // graphql-ws sends the returned errors as the operation's `error`
+          // message (ending only that operation) and runs nothing. It only gets
+          // here after `connection_ack`, so unauthenticated sockets are still
+          // closed by the protocol before any operation is looked at.
+          onSubscribe: (_ctx: unknown, message: { payload: { query?: unknown; operationName?: unknown } }) =>
+            refuseNonSubscriptionOperation(message.payload),
+        }),
     execute: (args: ExecutionArgs) => execute(args),
     subscribe: (args: ExecutionArgs) => subscribe(args),
     onConnect: async (ctx) => {
