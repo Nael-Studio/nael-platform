@@ -61,6 +61,13 @@ export const profileFromEnvironment = (nodeEnv = process.env.NODE_ENV): Devtools
 const clampRate = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
 
+/** Drop trailing `/` characters with a linear scan (no regex backtracking on long inputs). */
+const stripTrailingSlashes = (value: string): string => {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+};
+
 const normalizeTemporal = (
   options: DevtoolsTemporalOptions | undefined,
   profile: DevtoolsProfile,
@@ -75,7 +82,7 @@ const normalizeTemporal = (
   pollIntervalMs: Math.max(2000, positiveInt(options?.pollIntervalMs, 5000)),
   staleAfterMs: positiveInt(options?.staleAfterMs, 60_000),
   listWorkflows: options?.listWorkflows ?? profile !== 'production',
-  uiUrl: options?.uiUrl?.trim() ? options.uiUrl.trim().replace(/\/+$/, '') : undefined,
+  uiUrl: stripTrailingSlashes(options?.uiUrl?.trim() ?? '') || undefined,
   reportSource: options?.reportSource,
 });
 
