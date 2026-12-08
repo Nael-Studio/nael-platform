@@ -5,9 +5,10 @@ import {
   clearHttpGuards,
   clearHttpRouteRegistrars,
   createHttpApplication,
+  registerHttpRouteRegistrar,
 } from '@nl-framework/http';
 import { Public, getRequestAuth } from '../src/index';
-import { AuthGuard, isWithinAuthPrefix, registerAuthGuard, resetAuthGuard } from '../src/http/guard';
+import { AuthGuard, registerAuthGuard, resetAuthGuard } from '../src/http/guard';
 import { normalizeBetterAuthHttpOptions } from '../src/http/options';
 import { BetterAuthService } from '../src/service';
 import type { BetterAuthSessionPayload } from '../src/types';
@@ -64,6 +65,15 @@ class AuthorsController {
   }
 }
 
+// Parameterised route whose params can line up with the Better Auth prefix.
+@Controller(':org/:project')
+class ProjectSettingsController {
+  @Get('settings')
+  settings() {
+    return { settings: 'secret' };
+  }
+}
+
 @Controller('open')
 class PublicController {
   @Public()
@@ -93,7 +103,7 @@ const loggerFactoryStub = {
 } as unknown as LoggerFactory;
 
 @Module({
-  controllers: [SecureController, PublicController, AuthorsController],
+  controllers: [SecureController, PublicController, AuthorsController, ProjectSettingsController],
   providers: [
     { provide: GuardStubService, useValue: guardStub },
     { provide: BetterAuthService, useValue: guardStub as unknown as BetterAuthService },
@@ -138,6 +148,34 @@ describe('Auth guard', () => {
     try {
       const response = await fetch(`http://127.0.0.1:${server.port}/api/authors`);
       expect(response.status).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not exempt app routes whose path falls under the auth prefix', async () => {
+    const app = await createHttpApplication(GuardTestModule, { port: 0 });
+    const server = await app.listen();
+
+    try {
+      // Matches `:org/:project/settings` with org=api, project=auth.
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/auth/settings`);
+      expect(response.status).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('still allows routes registered as public under the auth prefix', async () => {
+    registerHttpRouteRegistrar(({ registerRoute }) => {
+      registerRoute('GET', '/api/auth/get-session', () => ({ ok: true }), { public: true });
+    });
+    const app = await createHttpApplication(GuardTestModule, { port: 0 });
+    const server = await app.listen();
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/auth/get-session`);
+      expect(response.status).toBe(200);
     } finally {
       await app.close();
     }
@@ -273,15 +311,5 @@ describe('Auth guard forwarded header handling', () => {
 
     expect(result instanceof Response).toBe(true);
     expect(service.lastRequest?.url).toBe('https://app.example.com/graphql');
-  });
-});
-
-describe('isWithinAuthPrefix', () => {
-  it('matches the prefix and paths beneath it only', () => {
-    expect(isWithinAuthPrefix('/api/auth', '/api/auth')).toBe(true);
-    expect(isWithinAuthPrefix('/api/auth/sign-in/email', '/api/auth')).toBe(true);
-    expect(isWithinAuthPrefix('/api/authors', '/api/auth')).toBe(false);
-    expect(isWithinAuthPrefix('/api/auth-admin/users', '/api/auth')).toBe(false);
-    expect(isWithinAuthPrefix('/anything', '/')).toBe(false);
   });
 });

@@ -23,6 +23,11 @@ export interface DaprTransportOptions {
   appId?: string;
   /** Default invocation timeout in ms. Defaults to 30000. */
   timeout?: number;
+  /**
+   * Token sent to the sidecar in the `dapr-api-token` header so it can run with
+   * API token authentication on. Defaults to `process.env.DAPR_API_TOKEN`.
+   */
+  daprApiToken?: string;
   /** Sidecar health-check polling behavior for `connect()`. */
   healthCheck?: DaprHealthCheckOptions;
   logger?: Logger;
@@ -43,6 +48,7 @@ export class DaprTransport implements Transport {
   private readonly healthRetries: number;
   private readonly healthIntervalMs: number;
   private readonly logger?: Logger;
+  private readonly daprApiToken?: string;
   private connected = false;
 
   constructor(options: DaprTransportOptions = {}) {
@@ -54,6 +60,11 @@ export class DaprTransport implements Transport {
     this.healthRetries = options.healthCheck?.retries ?? DEFAULT_HEALTH_RETRIES;
     this.healthIntervalMs = options.healthCheck?.intervalMs ?? DEFAULT_HEALTH_INTERVAL_MS;
     this.logger = options.logger;
+    this.daprApiToken = options.daprApiToken ?? process.env.DAPR_API_TOKEN;
+  }
+
+  private requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    return this.daprApiToken ? { ...extra, 'dapr-api-token': this.daprApiToken } : extra;
   }
 
   get pubsub(): string {
@@ -98,7 +109,7 @@ export class DaprTransport implements Transport {
 
   private async probeHealth(url: string): Promise<boolean> {
     try {
-      const response = await fetch(url, { method: 'GET' });
+      const response = await fetch(url, { method: 'GET', headers: this.requestHeaders() });
       // Dapr healthz returns 204 when the sidecar is ready.
       return response.ok || response.status === 204;
     } catch {
@@ -124,7 +135,7 @@ export class DaprTransport implements Transport {
 
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.requestHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(data),
     });
 
@@ -173,7 +184,7 @@ export class DaprTransport implements Transport {
     try {
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.requestHeaders({ 'Content-Type': 'application/json' }),
         body: data !== undefined ? JSON.stringify(data) : undefined,
         signal: controller.signal,
       });

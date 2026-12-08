@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { BlobSASPermissions, BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
+import { assertSafeObjectKey } from './keys';
 import type { StorageAdapter, UploadOptions, UploadResult } from './types';
 
 export interface AzureBlobAdapterOptions {
@@ -38,9 +39,14 @@ export class AzureBlobStorageAdapter implements StorageAdapter {
     return this.service.getContainerClient(this.containerName);
   }
 
+  /** Blob client for `key`, after rejecting keys that could leave the container. */
+  private getBlob(key: string) {
+    assertSafeObjectKey(key);
+    return this.getContainer().getBlockBlobClient(key);
+  }
+
   async uploadObject(key: string, data: ArrayBuffer | Uint8Array | Buffer, options?: UploadOptions): Promise<UploadResult> {
-    const container = this.getContainer();
-    const blob = container.getBlockBlobClient(key);
+    const blob = this.getBlob(key);
     await blob.uploadData(data, {
       blobHTTPHeaders: {
         blobContentType: options?.contentType,
@@ -59,8 +65,7 @@ export class AzureBlobStorageAdapter implements StorageAdapter {
     stream: ReadableStream<Uint8Array>,
     options?: UploadOptions,
   ): Promise<UploadResult> {
-    const container = this.getContainer();
-    const blob = container.getBlockBlobClient(key);
+    const blob = this.getBlob(key);
     // Azure's block-blob client streams from a Node `Readable`; convert the Web
     // stream without buffering the whole object.
     const nodeStream = Readable.fromWeb(stream as unknown as Parameters<typeof Readable.fromWeb>[0]);
@@ -78,14 +83,12 @@ export class AzureBlobStorageAdapter implements StorageAdapter {
   }
 
   async deleteObject(key: string): Promise<void> {
-    const container = this.getContainer();
-    const blob = container.getBlockBlobClient(key);
+    const blob = this.getBlob(key);
     await blob.deleteIfExists();
   }
 
   async getSignedUrl(key: string, expiresInSeconds = 900): Promise<string> {
-    const container = this.getContainer();
-    const blob = container.getBlockBlobClient(key);
+    const blob = this.getBlob(key);
     const sas = await blob.generateSasUrl({
       expiresOn: new Date(Date.now() + expiresInSeconds * 1000),
       permissions: BlobSASPermissions.parse('r'),

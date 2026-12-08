@@ -9,6 +9,7 @@ import {
   RolesGuard,
   readAccessRequirement,
   normalizeAuthorizationOptions,
+  trustedMetadataPrincipalResolver,
 } from '../src/authorization';
 import { Public, setRequestAuth } from '../src/index';
 import type { AuthorizationOptions, AuthorizationPrincipal } from '../src/authorization';
@@ -212,10 +213,17 @@ describe('RolesGuard (GraphQL)', () => {
 // --- Microservices ----------------------------------------------------------
 
 describe('RolesGuard (microservices)', () => {
-  it('allows when the x-principal metadata holds the role', async () => {
+  it('does not trust a caller-supplied x-principal by default', async () => {
     const metadata = { 'x-principal': JSON.stringify({ user: { role: 'admin' } }) };
     const context = createMicroserviceContext(AdminController, 'list', metadata);
-    expect(await guard().canActivate(context)).toBe(true);
+    expect(await guard().canActivate(context)).toBe(false);
+  });
+
+  it('allows when x-principal holds the role and the trusted resolver is opted in', async () => {
+    const metadata = { 'x-principal': JSON.stringify({ user: { role: 'admin' } }) };
+    const context = createMicroserviceContext(AdminController, 'list', metadata);
+    const options = { microservicePrincipalResolver: trustedMetadataPrincipalResolver };
+    expect(await guard(options).canActivate(context)).toBe(true);
   });
 
   it('denies when no principal rides on the message', async () => {

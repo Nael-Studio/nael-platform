@@ -50,6 +50,9 @@ export {
 export { RedisPubSub, type RedisPubSubOptions } from './subscriptions/redis-pubsub';
 export {
   createGraphqlWsHandlers,
+  isWebSocketOriginAllowed,
+  GRAPHQL_WS_FORBIDDEN_ORIGIN_CODE,
+  type GraphqlWsAllowedOrigins,
   type GraphqlWsData,
   type GraphqlWsHandlersOptions,
 } from './subscriptions/ws-transport';

@@ -8,7 +8,7 @@
     "dev": "bun run --watch src/main.ts",
     "start": "bun run src/main.ts",
     "check": "bunx tsc --noEmit",
-    "dapr": "dapr run --app-id orders-service --app-port 3000 --dapr-http-port 3500 --resources-path ./dapr -- bun run start"
+    "dapr": "APP_API_TOKEN=local-dev-token dapr run --app-id orders-service --app-port 3000 --dapr-http-port 3500 --resources-path ./dapr -- bun run start"
   },
   "dependencies": {
     "@nl-framework/core": "workspace:*",

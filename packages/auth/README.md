@@ -80,6 +80,12 @@ registerHttpGuards(AuthGuard, RolesGuard);
 For a standalone GraphQL resolver, list them in order:
 `@UseGuards(AuthGuard, RolesGuard)`. For microservices, add
 `registerMicroserviceGuard(RolesGuard)` from `@nl-framework/microservices`.
+Message handlers have no principal by default, so constrained handlers are
+denied until you set `authorization.microservicePrincipalResolver`. Read a
+verified identity there (for example a signed token in the metadata). The
+built-in `trustedMetadataPrincipalResolver` parses an unverified `x-principal`
+JSON entry and is only safe when every producer that can reach the transport
+is trusted.
 
 **Semantics**
 

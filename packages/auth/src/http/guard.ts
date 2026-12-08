@@ -37,18 +37,6 @@ const normalizePathname = (url: string): string => {
   }
 };
 
-/**
- * True when `pathname` is the Better Auth prefix itself or a path beneath it.
- * A plain `startsWith` would also match unrelated routes such as `/api/authors`
- * when the prefix is `/api/auth`.
- */
-export const isWithinAuthPrefix = (pathname: string, prefix: string): boolean => {
-  if (prefix === '/' || prefix === '') {
-    return false;
-  }
-  return pathname === prefix || pathname.startsWith(`${prefix}/`);
-};
-
 const isHttpContext = (context: unknown): context is HttpExecutionContext =>
   Boolean(context) && typeof (context as HttpExecutionContext).getRequest === 'function';
 
@@ -146,11 +134,6 @@ export class AuthGuard implements CanActivate {
       return true;
     }
 
-    const pathname = normalizePathname(request.url);
-    if (isWithinAuthPrefix(pathname, this.options.prefix)) {
-      return true;
-    }
-
     const route = context.getRoute();
     if (isPublicRoute(route.controller, route.handlerName)) {
       return true;
@@ -170,7 +153,7 @@ export class AuthGuard implements CanActivate {
 
     this.logger.debug('Rejected unauthenticated request', {
       method: request.method,
-      path: pathname,
+      path: normalizePathname(request.url),
     });
 
     return this.unauthorizedResponse();
@@ -257,11 +240,6 @@ export class MultiTenantAuthGuard implements CanActivate {
       return true;
     }
 
-    const pathname = normalizePathname(request.url);
-    if (isWithinAuthPrefix(pathname, this.options.prefix)) {
-      return true;
-    }
-
     const route = context.getRoute();
     if (isPublicRoute(route.controller, route.handlerName)) {
       return true;
@@ -282,7 +260,7 @@ export class MultiTenantAuthGuard implements CanActivate {
 
     this.logger.debug('Rejected unauthenticated request', {
       method: request.method,
-      path: pathname,
+      path: normalizePathname(request.url),
     });
 
     return this.unauthorizedResponse();

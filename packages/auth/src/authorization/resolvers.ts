@@ -72,11 +72,24 @@ export const defaultTenantResolver: TenantResolver = (principal) => {
 };
 
 /**
- * Default microservice principal extraction: reads a JSON principal from the
- * `x-principal` metadata entry when present. Off-message principals are opt-in —
- * override this resolver to read from wherever the transport places identity.
+ * Default microservice principal extraction: always `null`, so `RolesGuard`
+ * denies constrained message handlers until identity is configured explicitly.
+ *
+ * Message metadata is supplied by whoever produced the message, so it must not
+ * be trusted as identity by default. Configure `microservicePrincipalResolver`
+ * to read a verified identity (for example a signed token), or opt in to
+ * {@link trustedMetadataPrincipalResolver} when the transport already
+ * authenticates every producer.
  */
-export const defaultMicroservicePrincipalResolver: MicroservicePrincipalResolver = (context) => {
+export const defaultMicroservicePrincipalResolver: MicroservicePrincipalResolver = () => null;
+
+/**
+ * Reads a JSON principal from the `x-principal` metadata entry. The value is
+ * NOT verified: use this only when every producer that can reach the transport
+ * is trusted (for example, Dapr with app-api-token and access-control policies
+ * in place). Any producer can otherwise claim any role.
+ */
+export const trustedMetadataPrincipalResolver: MicroservicePrincipalResolver = (context) => {
   const metadata = context.getMetadata();
   const raw = metadata?.['x-principal'];
   if (!raw) {

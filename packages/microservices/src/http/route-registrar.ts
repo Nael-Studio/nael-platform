@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { ClassType } from '@nl-framework/core';
 import type { Logger } from '@nl-framework/logger';
 import type { HttpRouteRegistrar, HttpRouteRegistrationApi } from '@nl-framework/http';
@@ -15,7 +16,33 @@ export interface MicroserviceRouteRegistrarOptions {
   /** Pub/sub component name advertised in the subscription document. */
   pubsubName: string;
   logger?: Logger;
+  /**
+   * Shared secret the Dapr sidecar sends in the `dapr-api-token` header on every
+   * call to the app (Dapr's `APP_API_TOKEN`). Defaults to `process.env.APP_API_TOKEN`.
+   * Requests without the matching token are rejected with 401.
+   */
+  appApiToken?: string;
+  /**
+   * Serve the routes without checking `dapr-api-token`. Only for local
+   * development: anyone who can reach the HTTP port can then publish events and
+   * invoke handlers. Registration fails when neither this nor a token is set.
+   */
+  allowUnauthenticated?: boolean;
 }
+
+export const DAPR_API_TOKEN_HEADER = 'dapr-api-token';
+
+const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
+
+/** Constant-time comparison that does not leak the expected token's length. */
+const tokensMatch = (provided: string | null, expected: Buffer): boolean =>
+  provided !== null && timingSafeEqual(digest(provided), expected);
+
+const unauthorized = (): Response =>
+  new Response(JSON.stringify({ message: 'Unauthorized' }), {
+    status: 401,
+    headers: { 'Content-Type': 'application/json' },
+  });
 
 /**
  * Builds an {@link HttpRouteRegistrar} that wires a microservice's handlers into
@@ -23,11 +50,26 @@ export interface MicroserviceRouteRegistrarOptions {
  * - `GET /dapr/subscribe` advertises one subscription per `@EventPattern`.
  * - `POST /_nl/msg/{pattern}` invokes each handler; message patterns return their
  *   result, event patterns return a Dapr `SUCCESS`/`DROP`/`RETRY` status.
+ *
+ * Every route requires the sidecar's `dapr-api-token` (see `appApiToken`), so
+ * only the sidecar can drive the handlers even though they share the app port.
  */
 export const createMicroserviceRouteRegistrar = (
   options: MicroserviceRouteRegistrarOptions,
 ): HttpRouteRegistrar => {
   return async (api: HttpRouteRegistrationApi) => {
+    const token = options.appApiToken ?? process.env.APP_API_TOKEN;
+    if (!token && !options.allowUnauthenticated) {
+      throw new Error(
+        'Microservice routes need an app API token so only the Dapr sidecar can call them. ' +
+          'Set APP_API_TOKEN (for both the app and its sidecar) or pass `appApiToken`. ' +
+          'For local development only, pass `allowUnauthenticated: true`.',
+      );
+    }
+    const expected = token ? digest(token) : null;
+    const isAuthorized = (request: Request): boolean =>
+      expected === null || tokensMatch(request.headers.get(DAPR_API_TOKEN_HEADER), expected);
+
     const dispatcher = new MessageDispatcher({
       resolve: (token) => api.resolve(token),
       logger: options.logger ?? api.logger,
@@ -40,15 +82,21 @@ export const createMicroserviceRouteRegistrar = (
 
     const handlers = dispatcher.getHandlers();
 
-    api.registerRoute('GET', '/dapr/subscribe', () =>
-      buildDaprSubscriptions(handlers, { pubsubName: options.pubsubName }),
-    );
+    api.registerRoute('GET', '/dapr/subscribe', (context: RequestContextLike) => {
+      if (!isAuthorized(context.request)) {
+        return unauthorized();
+      }
+      return buildDaprSubscriptions(handlers, { pubsubName: options.pubsubName });
+    });
 
     for (const handler of handlers) {
       const route = patternToRoute(handler.pattern);
       const { pattern, isEvent } = handler;
 
       api.registerRoute('POST', route, async (context: RequestContextLike) => {
+        if (!isAuthorized(context.request)) {
+          return unauthorized();
+        }
         const metadata = extractMetadata(context.request.headers);
         const payload = isEvent ? unwrapEventPayload(context.body) : context.body;
 

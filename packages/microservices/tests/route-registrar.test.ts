@@ -3,7 +3,7 @@ import { UseGuards } from '@nl-framework/core';
 import { EventPattern, MessagePattern } from '../src/decorators/patterns';
 import { createMicroserviceRouteRegistrar } from '../src/http/route-registrar';
 import { clearMicroserviceGuards } from '../src/guards/registry';
-import type { RequestContextLike } from '../src/http/request';
+import { extractMetadata, type RequestContextLike } from '../src/http/request';
 
 type RouteHandler = (context: RequestContextLike) => unknown | Promise<unknown>;
 
@@ -46,7 +46,12 @@ const fakeApi = () => {
   };
 };
 
-const ctx = (body: unknown, headers: Record<string, string> = {}): RequestContextLike => ({
+const TOKEN = 'test-app-token';
+
+const ctx = (
+  body: unknown,
+  headers: Record<string, string> = { 'dapr-api-token': TOKEN },
+): RequestContextLike => ({
   request: new Request('http://svc.local/route', { headers }),
   body,
 });
@@ -62,6 +67,7 @@ describe('createMicroserviceRouteRegistrar', () => {
     const registrar = createMicroserviceRouteRegistrar({
       controllers: [OrdersController],
       pubsubName: 'pubsub',
+      appApiToken: TOKEN,
     });
     await registrar(api as never);
   });
@@ -98,5 +104,80 @@ describe('createMicroserviceRouteRegistrar', () => {
     const result = await handler!(ctx({ data: {} }));
     expect(result).toEqual({ status: 'DROP' });
     expect(events).not.toContain('should-not-run');
+  });
+
+  it('rejects invocations without the sidecar token', async () => {
+    const handler = routes.get('POST /_nl/msg/orders.get');
+    const missing = (await handler!(ctx({ id: 5 }, {}))) as Response;
+    expect(missing).toBeInstanceOf(Response);
+    expect(missing.status).toBe(401);
+    const wrong = (await handler!(ctx({ id: 5 }, { 'dapr-api-token': 'nope' }))) as Response;
+    expect(wrong.status).toBe(401);
+  });
+
+  it('rejects events without the sidecar token and does not run the handler', async () => {
+    const handler = routes.get('POST /_nl/msg/order.created');
+    const result = (await handler!(ctx({ data: { orderId: 1 } }, {}))) as Response;
+    expect(result.status).toBe(401);
+    expect(events).toEqual([]);
+  });
+
+  it('rejects the subscription document without the sidecar token', async () => {
+    const handler = routes.get('GET /dapr/subscribe');
+    const result = (await handler!(ctx(undefined, {}))) as Response;
+    expect(result.status).toBe(401);
+  });
+});
+
+describe('createMicroserviceRouteRegistrar token configuration', () => {
+  const original = process.env.APP_API_TOKEN;
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env.APP_API_TOKEN;
+    } else {
+      process.env.APP_API_TOKEN = original;
+    }
+  });
+
+  it('refuses to register routes with no token configured', async () => {
+    delete process.env.APP_API_TOKEN;
+    const { api } = fakeApi();
+    const registrar = createMicroserviceRouteRegistrar({
+      controllers: [OrdersController],
+      pubsubName: 'pubsub',
+    });
+    await expect(registrar(api as never)).rejects.toThrow(/APP_API_TOKEN/);
+  });
+
+  it('reads the token from APP_API_TOKEN', async () => {
+    process.env.APP_API_TOKEN = 'from-env';
+    const { routes, api } = fakeApi();
+    await createMicroserviceRouteRegistrar({ controllers: [OrdersController], pubsubName: 'pubsub' })(
+      api as never,
+    );
+    const handler = routes.get('POST /_nl/msg/orders.get')!;
+    expect(await handler(ctx({ id: 1 }, { 'dapr-api-token': 'from-env' }))).toEqual({ id: 1, total: 42 });
+    expect(((await handler(ctx({ id: 1 }, {}))) as Response).status).toBe(401);
+  });
+
+  it('serves without a token only when allowUnauthenticated is set', async () => {
+    delete process.env.APP_API_TOKEN;
+    const { routes, api } = fakeApi();
+    await createMicroserviceRouteRegistrar({
+      controllers: [OrdersController],
+      pubsubName: 'pubsub',
+      allowUnauthenticated: true,
+    })(api as never);
+    const handler = routes.get('POST /_nl/msg/orders.get')!;
+    expect(await handler(ctx({ id: 2 }, {}))).toEqual({ id: 2, total: 42 });
+  });
+});
+
+describe('extractMetadata', () => {
+  it('keeps dapr-* headers but never exposes the API token to handlers', () => {
+    const metadata = extractMetadata(
+      new Headers({ 'dapr-api-token': 'secret', 'dapr-caller-app-id': 'billing', other: 'x' }),
+    );
+    expect(metadata).toEqual({ 'dapr-caller-app-id': 'billing' });
   });
 });

@@ -12,6 +12,18 @@ export interface MicroservicesModuleOptions {
   controllers?: ClassType[];
   /** Pub/sub component name advertised at `GET /dapr/subscribe`. Defaults to `pubsub`. */
   pubsubName?: string;
+  /**
+   * Token the Dapr sidecar must send (`dapr-api-token`) when calling this app's
+   * handler routes. Defaults to `process.env.APP_API_TOKEN`.
+   */
+  appApiToken?: string;
+  /**
+   * Token sent to the sidecar (`dapr-api-token`) on publish/invoke calls.
+   * Defaults to `process.env.DAPR_API_TOKEN`.
+   */
+  daprApiToken?: string;
+  /** Serve handler routes without a token. Local development only. */
+  allowUnauthenticated?: boolean;
 }
 
 const MICROSERVICE_CLIENT = Symbol.for('nl:microservices:client');
@@ -31,7 +43,11 @@ export class MicroservicesModule {
   async onModuleInit(): Promise<void> {
     const transport =
       this.options.transport ??
-      new DaprTransport({ logger: this.logger, pubsubName: this.options.pubsubName });
+      new DaprTransport({
+        logger: this.logger,
+        pubsubName: this.options.pubsubName,
+        daprApiToken: this.options.daprApiToken,
+      });
     this.client = new MicroserviceClient(transport);
 
     await this.client.connect();
@@ -44,6 +60,8 @@ export class MicroservicesModule {
           controllers: this.options.controllers,
           pubsubName: this.options.pubsubName ?? 'pubsub',
           logger: this.logger,
+          appApiToken: this.options.appApiToken,
+          allowUnauthenticated: this.options.allowUnauthenticated,
         }),
       );
     }
