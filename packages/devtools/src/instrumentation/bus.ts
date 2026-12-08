@@ -31,6 +31,23 @@ export const DEFAULT_BUFFER_SIZES: DevtoolsBufferSizes = {
 
 export type DevtoolsEventListener = (event: DevtoolsEvent) => void;
 
+export type DevtoolsEventType = DevtoolsEvent['type'];
+
+/**
+ * Deterministic per-request sampling: FNV-1a of the request id mapped to [0, 1).
+ * Every event of one request gets the same decision without any shared state.
+ */
+export const isRequestSampled = (requestId: string, rate: number): boolean => {
+  if (rate >= 1) return true;
+  if (rate <= 0) return false;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < requestId.length; i += 1) {
+    hash ^= requestId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash / 0x1_0000_0000 < rate;
+};
+
 export interface RequestListFilter {
   limit?: number;
   kind?: RequestKind;
@@ -56,6 +73,8 @@ export class DevtoolsBus {
   private readonly cache: RingBuffer<CacheEvent>;
 
   private readonly subscribers = new Set<DevtoolsEventListener>();
+  private capture: ReadonlySet<DevtoolsEventType> | undefined;
+  private sampleRate = 1;
 
   constructor(sizes: DevtoolsBufferSizes = DEFAULT_BUFFER_SIZES) {
     this.requests = new RingBuffer<RequestRecord>(sizes.requests, (evicted) => {
@@ -81,6 +100,22 @@ export class DevtoolsBus {
     this.armed = true;
   }
 
+  /**
+   * Limit which event types are recorded (the rest are dropped at `emit`), so a
+   * disabled panel's events never fill a buffer. `undefined` records everything.
+   */
+  setCapture(types: Iterable<DevtoolsEventType> | undefined): void {
+    this.capture = types ? new Set(types) : undefined;
+  }
+
+  /**
+   * Fraction (0–1) of requests whose request-tagged events are kept. Exceptions
+   * of an unsampled request are still kept, with the request id removed.
+   */
+  setSampleRate(rate: number): void {
+    this.sampleRate = Number.isFinite(rate) ? Math.min(1, Math.max(0, rate)) : 1;
+  }
+
   disarm(): void {
     this.armed = false;
   }
@@ -104,6 +139,16 @@ export class DevtoolsBus {
   emit(event: DevtoolsEvent): void {
     if (!this.armed) {
       return;
+    }
+    if (this.capture && !this.capture.has(event.type)) {
+      return;
+    }
+    if (this.sampleRate < 1 && event.requestId && !isRequestSampled(event.requestId, this.sampleRate)) {
+      if (event.type !== 'exception') {
+        return;
+      }
+      const { requestId: _dropped, ...rest } = event;
+      event = rest;
     }
     this.record(event);
     if (this.subscribers.size > 0) {
@@ -212,6 +257,8 @@ export class DevtoolsBus {
     this.logs.clear();
     this.cache.clear();
     this.subscribers.clear();
+    this.capture = undefined;
+    this.sampleRate = 1;
   }
 }
 

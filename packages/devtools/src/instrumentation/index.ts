@@ -3,6 +3,8 @@ export {
   getDevtoolsBus,
   resetDevtoolsBusForTests,
   DEFAULT_BUFFER_SIZES,
+  isRequestSampled,
+  type DevtoolsEventType,
   type DevtoolsBufferSizes,
   type DevtoolsEventListener,
   type RequestListFilter,

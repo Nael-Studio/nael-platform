@@ -18,11 +18,8 @@ const parseLimit = (value: unknown): number | undefined => {
 const REQUEST_KINDS = new Set<RequestKind>(['http', 'graphql', 'message']);
 const REQUEST_STATUSES = new Set<RequestRecord['status']>(['pending', 'ok', 'error']);
 
-/**
- * Mounts the instrumentation API used by the request/ORM/error/log dashboard tabs.
- * All routes sit under the devtools base path and inherit its non-prod guard.
- */
-export const mountInstrumentationRoutes = (
+/** Request inspector: list + detail (timeline assembled by requestId). */
+export const mountRequestRoutes = (
   api: HttpRouteRegistrationApi,
   basePath: string,
   bus: DevtoolsBus,
@@ -46,20 +43,41 @@ export const mountInstrumentationRoutes = (
     }
     return jsonResponse({ ...detail, nPlusOne: detectNPlusOne(detail) });
   });
+};
 
+/** ORM query inspector: slowest queries + per-collection aggregates. */
+export const mountQueryRoutes = (
+  api: HttpRouteRegistrationApi,
+  basePath: string,
+  bus: DevtoolsBus,
+): void => {
   // ORM query inspector: slowest + per-collection aggregates.
   api.registerRoute('GET', `${basePath}/api/queries`, (ctx: RequestContext) => {
     const limit = parseLimit(ctx.query.get('limit'));
     const queries = bus.listQueries(limit);
     return jsonResponse({ ...analyzeQueries(queries), recent: queries });
   });
+};
 
+/** Error explorer: exceptions grouped by name + first stack frame. */
+export const mountExceptionRoutes = (
+  api: HttpRouteRegistrationApi,
+  basePath: string,
+  bus: DevtoolsBus,
+): void => {
   // Error explorer: grouped by name + first stack frame.
   api.registerRoute('GET', `${basePath}/api/exceptions`, (ctx: RequestContext) => {
     const exceptions = bus.listExceptions(parseLimit(ctx.query.get('limit')));
     const groups = new Map<
       string,
-      { key: string; name: string; count: number; lastSeen: number; sample: string; requestId?: string }
+      {
+        key: string;
+        name: string;
+        count: number;
+        lastSeen: number;
+        sample: string;
+        requestId?: string;
+      }
     >();
     for (const exc of exceptions) {
       const frame = exc.stack?.split('\n')[1]?.trim() ?? '';
@@ -86,12 +104,26 @@ export const mountInstrumentationRoutes = (
     const grouped = [...groups.values()].sort((a, b) => b.lastSeen - a.lastSeen);
     return jsonResponse({ groups: grouped, recent: exceptions });
   });
+};
 
+/** Log tail. */
+export const mountLogRoutes = (
+  api: HttpRouteRegistrationApi,
+  basePath: string,
+  bus: DevtoolsBus,
+): void => {
   // Log tail.
   api.registerRoute('GET', `${basePath}/api/logs`, (ctx: RequestContext) => {
     return jsonResponse({ logs: bus.listLogs(parseLimit(ctx.query.get('limit')) ?? 200) });
   });
+};
 
+/** Cache inspector + targeted invalidation (the DELETE is skipped in read-only mode). */
+export const mountCacheRoutes = (
+  api: HttpRouteRegistrationApi,
+  basePath: string,
+  bus: DevtoolsBus,
+): void => {
   // Cache inspector: hit/miss aggregates per store + key prefix, and the list of
   // registered stores (so the UI can offer targeted invalidation).
   api.registerRoute('GET', `${basePath}/api/cache`, (ctx: RequestContext) => {
@@ -119,4 +151,21 @@ export const mountInstrumentationRoutes = (
     await Promise.all(targets.map((entry) => entry.store.delete(key)));
     return jsonResponse({ deleted: key, stores: targets.map((entry) => entry.name) });
   });
+};
+
+/**
+ * Mounts the whole instrumentation API used by the request/ORM/error/log/cache
+ * dashboard tabs. All routes sit under the devtools base path and inherit its
+ * guard. The registrar mounts these per panel; this stays for direct use.
+ */
+export const mountInstrumentationRoutes = (
+  api: HttpRouteRegistrationApi,
+  basePath: string,
+  bus: DevtoolsBus,
+): void => {
+  mountRequestRoutes(api, basePath, bus);
+  mountQueryRoutes(api, basePath, bus);
+  mountExceptionRoutes(api, basePath, bus);
+  mountLogRoutes(api, basePath, bus);
+  mountCacheRoutes(api, basePath, bus);
 };

@@ -89,23 +89,24 @@ export const renderDashboardHtml = (options: DashboardHtmlOptions): string => {
 <body>
 <header>
   <h1>${title}</h1>
-  <span class="badge">non-production</span>
+  <span class="badge" id="profile">devtools</span>
   <span class="badge live" id="live">connecting…</span>
   <span class="badge" id="conn"></span>
 </header>
 <nav>
-  <button data-tab="perf" class="active">Performance</button>
-  <button data-tab="requests">Requests</button>
-  <button data-tab="orm">ORM queries</button>
-  <button data-tab="errors">Errors</button>
-  <button data-tab="logs">Logs</button>
-  <button data-tab="graph">Dependency graph</button>
-  <button data-tab="models">Data models</button>
-  <button data-tab="routes">Routes</button>
-  <button data-tab="cache">Cache</button>
-  <button data-tab="scheduler">Scheduler</button>
-  <button data-tab="boot">Boot</button>
-  <button data-tab="config">Config</button>
+  <button data-tab="perf" class="active" hidden>Performance</button>
+  <button data-tab="requests" hidden>Requests</button>
+  <button data-tab="orm" hidden>ORM queries</button>
+  <button data-tab="errors" hidden>Errors</button>
+  <button data-tab="logs" hidden>Logs</button>
+  <button data-tab="graph" hidden>Dependency graph</button>
+  <button data-tab="models" hidden>Data models</button>
+  <button data-tab="routes" hidden>Routes</button>
+  <button data-tab="cache" hidden>Cache</button>
+  <button data-tab="scheduler" hidden>Scheduler</button>
+  <button data-tab="temporal" hidden>Temporal</button>
+  <button data-tab="boot" hidden>Boot</button>
+  <button data-tab="config" hidden>Config</button>
 </nav>
 <main>
   <section id="tab-perf"></section>
@@ -118,12 +119,14 @@ export const renderDashboardHtml = (options: DashboardHtmlOptions): string => {
   <section id="tab-routes" hidden></section>
   <section id="tab-cache" hidden></section>
   <section id="tab-scheduler" hidden></section>
+  <section id="tab-temporal" hidden></section>
   <section id="tab-boot" hidden></section>
   <section id="tab-config" hidden></section>
 </main>
 <script>
 var BASE = ${JSON.stringify(options.basePath)};
 var SVGNS = 'http://www.w3.org/2000/svg';
+var READ_ONLY = false;
 function el(t,c,txt){ var n=document.createElement(t); if(c) n.className=c; if(txt!=null) n.textContent=txt; return n; }
 function sel(t){ return document.createElementNS(SVGNS,t); }
 function chip(label,kind){ return el('span','chip '+kind,label); }
@@ -431,12 +434,12 @@ function renderCache(data){
   else { var pt=el('table'); var ph=el('tr'); ['Store','Prefix','Gets','Hits','Misses','Hit rate','Sets','Dels'].forEach(function(hd,i){ ph.append(el('th',i>=2?'num':null,hd)); }); pt.append(ph);
     data.byPrefix.forEach(function(p){ var tr=el('tr'); tr.append(el('td','muted',p.store)); var kc=el('td'); kc.append(el('code',null,p.prefix)); tr.append(kc); tr.append(el('td','num',String(p.gets))); tr.append(el('td','num',String(p.hits))); tr.append(el('td','num',String(p.misses))); tr.append(el('td','num '+rateCls(p.hitRate),pct(p.hitRate))); tr.append(el('td','num',String(p.sets))); tr.append(el('td','num',String(p.deletes))); pt.append(tr); }); preP.append(pt); }
   root.append(preP);
-  var recP=el('div','panel'); recP.append(el('h2',null,'Recent accesses (click a key to invalidate)'));
+  var recP=el('div','panel'); recP.append(el('h2',null,READ_ONLY?'Recent accesses':'Recent accesses (click a key to invalidate)'));
   var recent=(data.recent)||[];
   if(!recent.length){ recP.append(el('div','empty','—')); root.append(recP); return; }
   var dl=el('div','deplist');
   recent.forEach(function(e){ var line=el('div','row'); line.append(el('span','muted',e.store)); line.append(chip(e.op,e.op==='get'?(e.hit?'controller':'resolver'):'module'));
-    if(e.key!=null){ var k=el('code',null,e.key); k.style.cursor='pointer'; k.title='Invalidate this key'; k.addEventListener('click',function(){ invalidateCache(e.key,e.store,line); }); line.append(k); }
+    if(e.key!=null){ var k=el('code',null,e.key); if(!READ_ONLY){ k.style.cursor='pointer'; k.title='Invalidate this key'; k.addEventListener('click',function(){ invalidateCache(e.key,e.store,line); }); } line.append(k); }
     if(e.op==='get') line.append(el('span',e.hit?'yes':'no',e.hit?'hit':'miss'));
     line.append(el('span','muted',ago(e.at))); dl.append(line); });
   recP.append(dl); root.append(recP);
@@ -470,7 +473,7 @@ function renderScheduler(rep){
     tr.append(el('td','num',j.lastDurationMs!=null?fmtMs(j.lastDurationMs):'—'));
     tr.append(el('td','muted',when(j.nextRunAt)));
     var st=el('td'); if(j.running) st.append(el('span','sev-warn','running')); else if(j.lastError) st.append(el('span','sev-bad',j.lastError)); else st.append(el('span','sev-ok', j.runCount?'ok':'idle')); tr.append(st);
-    var rc=el('td'); var out=el('span','row'); var btn=el('button',null,'Run now'); btn.style.cssText='font-size:12px;color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:7px;padding:3px 9px;cursor:pointer;';
+    var rc=el('td'); if(READ_ONLY){ rc.append(el('span','muted','read-only')); tr.append(rc); return; } var out=el('span','row'); var btn=el('button',null,'Run now'); btn.style.cssText='font-size:12px;color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:7px;padding:3px 9px;cursor:pointer;';
     btn.addEventListener('click',function(){ runJob(j.id,out); }); rc.append(btn,out); tr.append(rc);
     t.append(tr);
   });
@@ -621,7 +624,9 @@ function refreshLogs(){ load('/api/logs').then(renderLogs).catch(function(e){ do
 function refreshCache(){ load('/api/cache').then(renderCache).catch(function(e){ document.getElementById('tab-cache').replaceChildren(el('div','empty',String(e))); }); }
 function refreshScheduler(){ load('/api/scheduler').then(renderScheduler).catch(function(e){ document.getElementById('tab-scheduler').replaceChildren(el('div','empty',String(e))); }); }
 
-var TABS=['perf','requests','orm','errors','logs','graph','models','routes','cache','scheduler','boot','config'];
+var TABS=['perf','requests','orm','errors','logs','graph','models','routes','cache','scheduler','temporal','boot','config'];
+/* Dashboard tab id -> panel id from /api/panels. */
+function panelOf(tab){ return tab==='perf'?'performance':tab; }
 document.querySelectorAll('nav button').forEach(function(btn){ btn.addEventListener('click',function(){
   document.querySelectorAll('nav button').forEach(function(b){ b.classList.toggle('active', b===btn); });
   var tab=btn.dataset.tab;
@@ -637,12 +642,28 @@ document.querySelectorAll('nav button').forEach(function(btn){ btn.addEventListe
   if(tab==='logs') refreshLogs();
   if(tab==='cache') refreshCache();
   if(tab==='scheduler') refreshScheduler();
+  if(tab==='temporal' && typeof openTemporal==='function') openTemporal();
+  if(tab!=='temporal' && typeof closeTemporal==='function') closeTemporal();
 }); });
 
-load('/api/metrics').then(renderMetrics).catch(function(){});
-startStream();
+/* Show only the panels the server mounted (profile + panel switches). */
+function applyPanels(info){
+  var enabled={}; (info.panels||[]).forEach(function(p){ enabled[p.id]=true; });
+  READ_ONLY=!!info.readOnly;
+  var badge=info.profile+(info.readOnly?' · read-only':'')+(info.sampleRate<1?' · sampled '+Math.round(info.sampleRate*1000)/10+'%':'');
+  document.getElementById('profile').textContent=badge;
+  var first=null;
+  document.querySelectorAll('nav button').forEach(function(b){ var on=!!enabled[panelOf(b.dataset.tab)]; b.hidden=!on; if(on&&!first) first=b; });
+  if(enabled.performance){ load('/api/metrics').then(renderMetrics).catch(function(){}); startStream(); }
+  else { document.getElementById('live').textContent='metrics off'; if(first) first.click(); else document.getElementById('tab-perf').replaceChildren(el('div','empty','No panels are enabled.')); }
+  if(enabled.requests||enabled.orm||enabled.errors||enabled.logs||enabled.cache) startEvents();
+}
+load('/api/panels').then(applyPanels).catch(function(){
+  /* Older server without /api/panels: show every tab. */
+  applyPanels({profile:'development',readOnly:false,sampleRate:1,panels:TABS.filter(function(t){ return t!=='temporal'; }).map(function(t){ return {id:panelOf(t)}; })});
+});
 /* Live: refresh the active debugger tab as fresh events arrive. */
-(function(){ if(!window.EventSource) return; var ev=new EventSource(BASE+'/api/events/stream');
+function startEvents(){ if(!window.EventSource) return; var ev=new EventSource(BASE+'/api/events/stream');
   var active=function(){ var b=document.querySelector('nav button.active'); return b?b.dataset.tab:'perf'; };
   var pending=false; function schedule(fn){ if(pending) return; pending=true; setTimeout(function(){ pending=false; fn(); },600); }
   ev.addEventListener('request:end',function(){ if(active()==='requests') schedule(refreshRequests); });
@@ -650,7 +671,7 @@ startStream();
   ev.addEventListener('exception',function(){ if(active()==='errors') schedule(refreshErrors); });
   ev.addEventListener('log',function(){ if(active()==='logs') schedule(refreshLogs); });
   ev.addEventListener('cache',function(){ if(active()==='cache') schedule(refreshCache); });
-})();
+}
 </script>
 </body>
 </html>`;
