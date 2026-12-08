@@ -1,0 +1,48 @@
+{
+  "name": "@nl-framework/rbac",
+  "version": "0.6.0",
+  "description": "Database-backed roles and resource-scoped permissions for nl-framework: a permission catalog, role CRUD, scoped role assignments, @RequirePermission/@PermissionScope and a PermissionsGuard for HTTP and GraphQL.",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "bunx tsc --build tsconfig.build.json",
+    "test": "bun test"
+  },
+  "keywords": [
+    "rbac",
+    "roles",
+    "permissions",
+    "authorization",
+    "bun",
+    "nl-framework"
+  ],
+  "peerDependencies": {
+    "@nl-framework/auth": "^0.6.0",
+    "@nl-framework/core": "^0.6.0",
+    "@nl-framework/graphql": "^0.6.0",
+    "@nl-framework/http": "^0.6.0",
+    "@nl-framework/orm": "^0.6.0",
+    "graphql": "^16.11.0"
+  },
+  "peerDependenciesMeta": {
+    "@nl-framework/orm": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/rbac"
+  }
+}
