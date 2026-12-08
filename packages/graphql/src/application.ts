@@ -1,4 +1,11 @@
-import type { ClassType, ApplicationOptions, Token, ApplicationContext } from '@nl-framework/core';
+import type {
+  ClassType,
+  ApplicationOptions,
+  Token,
+  ApplicationContext,
+  BootstrapHooks,
+  Container,
+} from '@nl-framework/core';
 import { Application } from '@nl-framework/core';
 import { Logger, LoggerFactory } from '@nl-framework/logger';
 import { ApolloServer, HeaderMap } from '@apollo/server';
@@ -21,9 +28,59 @@ import {
   createGraphqlWsHandlers,
   type GraphqlWsAllowedOrigins,
   type GraphqlWsData,
+  type GraphqlWsOperations,
 } from './subscriptions/ws-transport';
 // Ensure built-in scalars (e.g., JSON) are registered even when this module is deep-imported.
 import './scalars';
+
+/** What `onConnect` receives when a subscription socket sends `connection_init`. */
+export interface GraphqlSubscriptionConnectContext {
+  connectionParams?: Record<string, unknown>;
+  /** The HTTP upgrade request (headers, cookies, URL). */
+  request: Request;
+  /**
+   * Resolve a provider from the application container, e.g. an auth service
+   * used to look up the session from the upgrade's cookies. Lets `onConnect` be
+   * written in factory options, before the container exists.
+   */
+  resolve: <T>(token: Token<T>) => Promise<T>;
+}
+
+/**
+ * Runs on `connection_init`. Return `false` to reject the socket, or an object
+ * merged into the connection context (and so into every operation's context).
+ */
+export type GraphqlSubscriptionOnConnect = (
+  ctx: GraphqlSubscriptionConnectContext,
+) => boolean | Record<string, unknown> | Promise<boolean | Record<string, unknown>>;
+
+/** The part of Bun's `Server` that upgrading a socket needs. */
+export interface GraphqlWsUpgradeServer {
+  upgrade(request: Request, options: { data: GraphqlWsData }): boolean;
+}
+
+/** Bun WebSocket handlers for the subscription socket, for a caller-owned server. */
+export interface GraphqlSubscriptionWsHandlers {
+  /** Install on the Bun server (`Bun.serve({ websocket })` / `server.reload({ websocket })`). */
+  websocket: WebSocketHandler<GraphqlWsData>;
+  /** The `data` to pass to `server.upgrade`. */
+  upgradeData: (request: Request) => GraphqlWsData;
+  /** True when the request's `Origin` may open a socket. */
+  isOriginAllowed: (request: Request) => boolean;
+  /** The WebSocket path (normalised, no trailing slash). */
+  path: string;
+  /** True for a WebSocket upgrade request to {@link path}. */
+  isUpgradeRequest: (request: Request) => boolean;
+  /**
+   * Upgrade a GraphQL WebSocket request on `server`. Call it first in a Bun
+   * `fetch` handler and return its result when it is not `null`:
+   *
+   * - `null`: not a WebSocket upgrade to the GraphQL path; handle the request normally.
+   * - `undefined`: the socket was upgraded (Bun expects `fetch` to return nothing).
+   * - a `Response`: refused (403 for a disallowed `Origin`, 400 if Bun could not upgrade).
+   */
+  handleUpgrade: (request: Request, server: GraphqlWsUpgradeServer) => Response | undefined | null;
+}
 
 export interface GraphqlSubscriptionsOptions {
   /** WebSocket upgrade path. Defaults to the GraphQL HTTP path. */
@@ -37,13 +94,18 @@ export interface GraphqlSubscriptionsOptions {
    */
   allowedOrigins?: GraphqlWsAllowedOrigins;
   /**
-   * Runs on `connection_init`. Return `false` to reject the socket, or an object
-   * merged into the connection context (do Better Auth session lookup here).
+   * Which operations the socket runs. Defaults to `'subscription-only'`: a query
+   * or mutation sent over the socket gets a per-operation `error` message and
+   * is never executed. Set `'all'` to run any operation over the socket.
    */
-  onConnect?: (ctx: {
-    connectionParams?: Record<string, unknown>;
-    request: Request;
-  }) => boolean | Record<string, unknown> | Promise<boolean | Record<string, unknown>>;
+  operations?: GraphqlWsOperations;
+  /**
+   * Runs on `connection_init`. Return `false` to reject the socket, or an object
+   * merged into the connection context (do Better Auth session lookup here, via
+   * `ctx.resolve(BetterAuthService)`). Can also be set after the container is
+   * built with {@link GraphqlApplication.setSubscriptionOnConnect}.
+   */
+  onConnect?: GraphqlSubscriptionOnConnect;
 }
 
 export interface GraphqlServerOptions {
@@ -52,9 +114,20 @@ export interface GraphqlServerOptions {
   path?: string;
   federation?: GraphqlBuildOptions['federation'];
   context?: GraphqlContextFactory;
-  /** Pub/sub backing `@Subscription()`. Falls back to the `GRAPHQL_PUBSUB` provider, then in-memory. */
+  /**
+   * Pub/sub backing `@Subscription()`. Falls back to the `GRAPHQL_PUBSUB`
+   * provider, then in-memory. When the application is bootstrapped by the
+   * framework (`createGraphqlApplication`, `NaelFactory.create`) and no
+   * `GRAPHQL_PUBSUB` provider is declared, this instance (or, with
+   * subscriptions enabled, a new `InMemoryPubSub`) is registered under
+   * `GRAPHQL_PUBSUB` so services can inject it to publish.
+   */
   pubsub?: PubSub;
-  /** Enable `graphql-ws` subscriptions on `listen()` (`true` or config). */
+  /**
+   * Enable `graphql-ws` subscriptions (`true` or config). Served by `listen()`
+   * in standalone mode and on the shared HTTP server by `NaelFactory` in
+   * platform mode.
+   */
   subscriptions?: boolean | GraphqlSubscriptionsOptions;
   /**
    * Allow schema introspection over HTTP and WebSocket. Defaults to
@@ -119,6 +192,7 @@ export class GraphqlApplication {
   private pubsub?: PubSub;
   private executableSchema?: GraphQLSchema;
   private wsServer?: ReturnType<typeof Bun.serve>;
+  private subscriptionOnConnect?: GraphqlSubscriptionOnConnect;
 
   constructor(
     private readonly context: ApplicationContext,
@@ -301,105 +375,130 @@ export class GraphqlApplication {
   }
 
   /**
+   * Set (or clear) the subscription `onConnect` after the container is built,
+   * e.g. once an auth service can be resolved. Takes precedence over
+   * `subscriptions.onConnect` and applies to every socket that sends
+   * `connection_init` afterwards, including on handlers that already exist.
+   */
+  setSubscriptionOnConnect(onConnect: GraphqlSubscriptionOnConnect | undefined): this {
+    this.subscriptionOnConnect = onConnect;
+    return this;
+  }
+
+  /** True when the `subscriptions` option enables the WebSocket transport. */
+  isSubscriptionsEnabled(): boolean {
+    return Boolean(this.options.subscriptions);
+  }
+
+  /**
    * Build Bun WebSocket handlers speaking `graphql-transport-ws` for this
-   * schema, for callers that already own the HTTP server — the platform HTTP
-   * integration mounts GraphQL as a route handler rather than calling
-   * {@link listen}, so it never gets that method's WebSocket upgrade. This lets
-   * such a caller upgrade subscription sockets on its existing Bun server.
+   * schema, for callers that own the HTTP server. `NaelFactory` uses this to
+   * serve subscriptions on the shared HTTP server; call it directly only when
+   * you run your own `Bun.serve`.
    *
    * Returns `undefined` when subscriptions are not enabled (the `subscriptions`
-   * option is falsy) or the schema has not built. The caller upgrades requests
-   * whose path matches `path` with `server.upgrade(request, { data:
-   * upgradeData(request) })` and installs `websocket` on its Bun server. Check
-   * `isOriginAllowed(request)` first and answer 403 when it is false; the
-   * socket is also closed on open if the origin is not allowed.
+   * option is falsy) or the schema has not built. In the server's `fetch`, call
+   * `handleUpgrade(request, server)` first and return its result unless it is
+   * `null`; install `websocket` on the server. The Origin check runs before the
+   * upgrade (403) and again when the socket opens.
    *
-   * `overrides.onConnect` wins over the configured `subscriptions.onConnect`, so
-   * auth (e.g. a Better Auth session lookup) can be supplied after the container
-   * is built rather than threaded through factory options.
+   * `overrides.onConnect` wins over {@link setSubscriptionOnConnect} and the
+   * configured `subscriptions.onConnect`.
    */
   async createSubscriptionWsHandlers(overrides?: {
-    onConnect?: GraphqlSubscriptionsOptions['onConnect'];
-  }): Promise<
-    | {
-        websocket: WebSocketHandler<GraphqlWsData>;
-        upgradeData: (request: Request) => GraphqlWsData;
-        isOriginAllowed: (request: Request) => boolean;
-        path: string;
-      }
-    | undefined
-  > {
-    const subsConfig = this.options.subscriptions;
-    if (!subsConfig) {
+    onConnect?: GraphqlSubscriptionOnConnect;
+  }): Promise<GraphqlSubscriptionWsHandlers | undefined> {
+    if (!this.options.subscriptions) {
       return undefined;
     }
-
     await this.ensureApolloServer({ start: true });
-    if (!this.executableSchema) {
+    return this.buildSubscriptionWsHandlers(overrides?.onConnect);
+  }
+
+  private subscriptionsConfig(): GraphqlSubscriptionsOptions {
+    const subsConfig = this.options.subscriptions;
+    return typeof subsConfig === 'object' && subsConfig ? subsConfig : {};
+  }
+
+  private subscriptionPath(): string {
+    return this.normalizePath(this.subscriptionsConfig().path ?? this.options.path ?? '/graphql');
+  }
+
+  private buildSubscriptionWsHandlers(
+    onConnectOverride?: GraphqlSubscriptionOnConnect,
+  ): GraphqlSubscriptionWsHandlers | undefined {
+    if (!this.options.subscriptions || !this.executableSchema) {
       return undefined;
     }
-
-    const configuredOnConnect =
-      typeof subsConfig === 'object' ? subsConfig.onConnect : undefined;
-    const onConnect = overrides?.onConnect ?? configuredOnConnect;
-    const path = this.normalizePath(
-      (typeof subsConfig === 'object' ? subsConfig.path : undefined) ??
-        this.options.path ??
-        '/graphql',
-    );
+    const config = this.subscriptionsConfig();
+    const path = this.subscriptionPath();
+    const resolve = <T>(token: Token<T>) => this.context.get(token);
 
     const handlers = createGraphqlWsHandlers({
       schema: this.executableSchema,
-      onConnect,
+      operations: config.operations ?? 'subscription-only',
+      // Looked up per connection so `setSubscriptionOnConnect` also applies to
+      // handlers built (and servers started) before it was called.
+      onConnect: async ({ connectionParams, request }) => {
+        const onConnect = onConnectOverride ?? this.subscriptionOnConnect ?? config.onConnect;
+        if (!onConnect) {
+          return true;
+        }
+        return onConnect({ connectionParams, request, resolve });
+      },
       validationRules: buildTransportValidationRules(this.queryLimitOptions()),
-      allowedOrigins: typeof subsConfig === 'object' ? subsConfig.allowedOrigins : undefined,
+      allowedOrigins: config.allowedOrigins,
       buildContext: async (connectionContext) => {
         const base = { ...connectionContext };
-        Reflect.set(base, GRAPHQL_CONTAINER_RESOLVER, <T>(token: Token<T>) =>
-          this.context.get(token),
-        );
+        Reflect.set(base, GRAPHQL_CONTAINER_RESOLVER, resolve);
         return base;
       },
     });
+
+    const isUpgradeRequest = (request: Request): boolean =>
+      (request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket' &&
+      this.normalizePath(new URL(request.url).pathname) === path;
+
+    const handleUpgrade = (
+      request: Request,
+      server: GraphqlWsUpgradeServer,
+    ): Response | undefined | null => {
+      if (!isUpgradeRequest(request)) {
+        return null;
+      }
+      if (!handlers.isOriginAllowed(request)) {
+        return new Response('This origin is not allowed to open the GraphQL WebSocket.', {
+          status: 403,
+        });
+      }
+      // Bun auto-negotiates the WebSocket subprotocol from the request;
+      // setting `Sec-WebSocket-Protocol` here would break that handshake.
+      const upgraded = server.upgrade(request, { data: handlers.upgradeData(request) });
+      return upgraded ? undefined : new Response('WebSocket upgrade failed', { status: 400 });
+    };
 
     return {
       websocket: handlers.websocket,
       upgradeData: handlers.upgradeData,
       isOriginAllowed: handlers.isOriginAllowed,
       path,
+      isUpgradeRequest,
+      handleUpgrade,
     };
   }
 
   /**
-   * Bind a Bun server that serves GraphQL over HTTP and — when `subscriptions`
-   * is enabled — upgrades `graphql-transport-ws` WebSocket connections on the
+   * Bind a Bun server that serves GraphQL over HTTP and, when `subscriptions`
+   * is enabled, upgrades `graphql-transport-ws` WebSocket connections on the
    * same port. Returns the public URL.
    */
   async listen(port = this.options.port ?? 4000): Promise<GraphqlListenResult> {
     await this.ensureApolloServer({ start: true });
     const httpHandler = await this.createHttpHandler();
 
-    const subsConfig = this.options.subscriptions;
-    const subsEnabled = Boolean(subsConfig);
-    const subsPath = this.normalizePath(
-      (typeof subsConfig === 'object' ? subsConfig.path : undefined) ?? this.options.path ?? '/graphql',
-    );
-    const onConnect = typeof subsConfig === 'object' ? subsConfig.onConnect : undefined;
-
-    const ws =
-      subsEnabled && this.executableSchema
-        ? createGraphqlWsHandlers({
-          schema: this.executableSchema,
-          onConnect,
-          validationRules: buildTransportValidationRules(this.queryLimitOptions()),
-          allowedOrigins: typeof subsConfig === 'object' ? subsConfig.allowedOrigins : undefined,
-          buildContext: async (connectionContext) => {
-            const base = { ...connectionContext };
-            Reflect.set(base, GRAPHQL_CONTAINER_RESOLVER, <T>(token: Token<T>) => this.context.get(token));
-            return base;
-          },
-        })
-        : undefined;
+    const subsEnabled = Boolean(this.options.subscriptions);
+    const subsPath = this.subscriptionPath();
+    const ws = this.buildSubscriptionWsHandlers();
 
     const host = this.options.host ?? '0.0.0.0';
     const self = this;
@@ -416,21 +515,10 @@ export class GraphqlApplication {
       port,
       hostname: host,
       async fetch(request, server) {
-        if (ws && (request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket') {
-          const url = new URL(request.url);
-          if (self.normalizePath(url.pathname) === subsPath) {
-            if (!ws.isOriginAllowed(request)) {
-              return new Response('Forbidden origin', { status: 403 });
-            }
-            // Bun auto-negotiates the WebSocket subprotocol from the request;
-            // setting `Sec-WebSocket-Protocol` here would break that handshake.
-            const upgraded = server.upgrade(request, {
-              data: ws.upgradeData(request),
-            });
-            if (upgraded) {
-              return undefined;
-            }
-            return new Response('WebSocket upgrade failed', { status: 400 });
+        if (ws) {
+          const upgrade = ws.handleUpgrade(request, server as unknown as GraphqlWsUpgradeServer);
+          if (upgrade !== null) {
+            return upgrade;
           }
         }
         return httpHandler(await self.buildRequestContext(request));
@@ -711,7 +799,11 @@ export const createGraphqlApplication = async (
 ): Promise<GraphqlApplication> => {
   const { config, logger, ...serverOptions } = options;
   const app = new Application();
-  const context = await app.bootstrap(rootModule, { config, logger });
+  const context = await app.bootstrap(
+    rootModule,
+    { config, logger },
+    createGraphqlBootstrapHooks(serverOptions),
+  );
   return new GraphqlApplication(context, serverOptions, true);
 };
 
@@ -719,3 +811,43 @@ export const createGraphqlApplicationFromContext = (
   context: ApplicationContext,
   options: GraphqlServerOptions = {},
 ): GraphqlApplication => new GraphqlApplication(context, options, false);
+
+/**
+ * Register the application's pub/sub under `GRAPHQL_PUBSUB` when the app did
+ * not declare one, so services can inject the same instance `@Subscription()`
+ * resolvers listen on. Registers `options.pubsub` when given, otherwise (only
+ * when subscriptions are enabled) a new `InMemoryPubSub`. A `GRAPHQL_PUBSUB`
+ * provider declared by a module always wins and is left alone.
+ *
+ * Must run before providers are instantiated (the `beforeHydrate` bootstrap
+ * hook), because services that inject `GRAPHQL_PUBSUB` are built during
+ * bootstrap. `createGraphqlApplication` and `NaelFactory.create` do this.
+ */
+export const registerDefaultGraphqlPubSub = (
+  container: Container,
+  options: Pick<GraphqlServerOptions, 'pubsub' | 'subscriptions'>,
+): void => {
+  const token = GRAPHQL_PUBSUB as unknown as Token<PubSub>;
+  if (container.getProviderTokens().includes(token)) {
+    return;
+  }
+  if (options.pubsub) {
+    container.registerProvider({ provide: token, useValue: options.pubsub });
+    return;
+  }
+  if (options.subscriptions) {
+    container.registerProvider({ provide: token, useValue: new InMemoryPubSub() });
+  }
+};
+
+/** Bootstrap hooks applying {@link registerDefaultGraphqlPubSub}, after any given `hooks`. */
+export const createGraphqlBootstrapHooks = (
+  options: Pick<GraphqlServerOptions, 'pubsub' | 'subscriptions'>,
+  hooks: BootstrapHooks = {},
+): BootstrapHooks => ({
+  ...hooks,
+  beforeHydrate: async (container) => {
+    await hooks.beforeHydrate?.(container);
+    registerDefaultGraphqlPubSub(container, options);
+  },
+});

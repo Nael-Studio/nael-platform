@@ -11,7 +11,10 @@ import {
 } from '@nl-framework/http';
 import {
   createGraphqlApplicationFromContext,
+  createGraphqlBootstrapHooks,
   type GraphqlApplication,
+  type GraphqlSubscriptionWsHandlers,
+  type GraphqlWsUpgradeServer,
   type GraphqlServerOptions,
   type GraphqlListenResult,
   createFederationGatewayApplicationFromContext,
@@ -111,6 +114,17 @@ export interface NaelApplication {
   getHttpApplication(): HttpApplication | undefined;
   getGraphqlApplication(): GraphqlApplication | undefined;
   getGatewayApplication(): FederationGatewayApplication | undefined;
+  /**
+   * Upgrade a GraphQL subscription WebSocket request on `server`. `listen()`
+   * already does this on the HTTP server it starts; call it only from your own
+   * `fetch` when you replace the server's handler with `server.reload({ fetch })`
+   * (the WebSocket handler stays installed across `reload`). Returns `null` when
+   * the request is not a WebSocket upgrade to the GraphQL path (handle it
+   * normally), `undefined` once upgraded (return it from `fetch`), or a
+   * `Response` refusing it (403 for a disallowed `Origin`). Always `null`
+   * before `listen()` or when subscriptions are disabled.
+   */
+  handleUpgrade(request: Request, server: GraphqlWsUpgradeServer): Response | undefined | null;
   listen(options?: NaelListenOptions): Promise<NaelListenResults>;
   close(): Promise<void>;
   get<T>(token: Token<T>): Promise<T>;
@@ -121,6 +135,7 @@ export interface NaelApplication {
 class NaelPlatformApplication implements NaelApplication {
   private logger: Logger;
   private closed = false;
+  private subscriptionHandlers?: GraphqlSubscriptionWsHandlers;
 
   constructor(
     private readonly context: ApplicationContext,
@@ -153,6 +168,42 @@ class NaelPlatformApplication implements NaelApplication {
     return this.gatewayApp;
   }
 
+  handleUpgrade(request: Request, server: GraphqlWsUpgradeServer): Response | undefined | null {
+    return this.subscriptionHandlers?.handleUpgrade(request, server) ?? null;
+  }
+
+  /**
+   * Serve the GraphQL subscription WebSocket on the shared HTTP server: install
+   * the `graphql-ws` handler and put a `fetch` in front of the HTTP pipeline
+   * that upgrades requests to the GraphQL path (Origin check first).
+   */
+  private async mountSubscriptions(server: ReturnType<typeof Bun.serve>): Promise<void> {
+    if (!this.graphqlApp?.isSubscriptionsEnabled() || !this.httpApp) {
+      return;
+    }
+    const handlers = await this.graphqlApp.createSubscriptionWsHandlers();
+    if (!handlers) {
+      return;
+    }
+    this.subscriptionHandlers = handlers;
+    const httpApp = this.httpApp;
+    // Same dispatch as `HttpApplication.listen()`, with the upgrade in front.
+    // `websocket` carries a specific socket-data type Bun's handler type is
+    // invariant over, and `fetch` returns `undefined` after an upgrade, so the
+    // options are cast to Bun's reload parameter.
+    server.reload({
+      fetch: (request: Request, srv: ReturnType<typeof Bun.serve>) => {
+        const upgrade = handlers.handleUpgrade(request, srv as unknown as GraphqlWsUpgradeServer);
+        if (upgrade !== null) {
+          return upgrade;
+        }
+        return httpApp.handle(request, { clientAddress: srv.requestIP(request)?.address });
+      },
+      websocket: handlers.websocket,
+    } as unknown as Parameters<typeof server.reload>[0]);
+    this.logger.info('GraphQL subscriptions mounted within HTTP server', { path: handlers.path });
+  }
+
   async listen(options: NaelListenOptions = {}): Promise<NaelListenResults> {
     const results: NaelListenResults = {};
 
@@ -163,6 +214,7 @@ class NaelPlatformApplication implements NaelApplication {
 
     if (this.httpApp) {
       results.http = await this.httpApp.listen(options.http);
+      await this.mountSubscriptions(results.http);
     }
 
     if (this.graphqlApp && this.graphqlIntegrationPath && results.http) {
@@ -362,11 +414,18 @@ export class NaelFactory {
     options: NaelFactoryOptions = {},
   ): Promise<NaelApplication> {
     const { http, graphql, gateway, ...appOptions } = options;
-    const app = new Application();
-    const context = await app.bootstrap(rootModule, appOptions);
-
     const normalizedHttp = normalizeHttpOptions(http);
     const normalizedGraphql = normalizeGraphqlOptions(graphql);
+    const app = new Application();
+    // Registers a default `GRAPHQL_PUBSUB` (the `pubsub` option, or in-memory
+    // when subscriptions are on) before providers are built, so services can
+    // inject it without the app declaring a pub/sub module.
+    const context = await app.bootstrap(
+      rootModule,
+      appOptions,
+      createGraphqlBootstrapHooks(normalizedGraphql.options),
+    );
+
     const normalizedGateway = normalizeGatewayOptions(gateway);
     const logger = context.getLogger();
     const hasResolvers = context.getResolvers().length > 0;

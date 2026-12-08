@@ -120,7 +120,8 @@ describe('GraphQL query limits over WebSocket', () => {
     app = await createGraphqlApplication(buildModule(), {
       path: '/graphql',
       pubsub: new InMemoryPubSub(),
-      subscriptions: true,
+      // These run queries over the socket to exercise validation, so allow them.
+      subscriptions: { operations: 'all' },
       ...options,
     });
     port = Number(new URL((await app.listen(0)).url).port);
