@@ -19,6 +19,21 @@ class FakeWorker {
   getState() {
     return this.status;
   }
+  getStatus() {
+    return {
+      runState: this.status,
+      workflowPollerState: 'POLLING',
+      activityPollerState: 'POLLING',
+      hasOutstandingWorkflowPoll: true,
+      hasOutstandingActivityPoll: true,
+      numInFlightWorkflowActivations: 1,
+      numInFlightActivities: 2,
+      numInFlightNonLocalActivities: 2,
+      numInFlightLocalActivities: 0,
+      numCachedWorkflows: 3,
+      numHeartbeatingActivities: 0,
+    };
+  }
   run() {
     this.status = 'RUNNING';
     return new Promise<void>((resolve) => {
@@ -61,7 +76,8 @@ mock.module('@temporalio/worker', () => ({
   },
 }));
 
-const { createTemporalWorker, runTemporalWorker, resolveWorkflowsPath, Activities } = await import('../src/worker');
+const { createTemporalWorker, runTemporalWorker, resolveWorkflowsPath, Activities, WORKER_REPORT_KEYS } =
+  await import('../src/worker');
 
 const quiet = { info: () => undefined, error: () => undefined, warn: () => undefined, log: () => undefined };
 
@@ -111,6 +127,63 @@ describe('createTemporalWorker', () => {
     });
     expect(Object.keys(options.activities).sort()).toEqual(['a', 'b']);
     expect(handle.activities).toBe(options.activities);
+  });
+
+  it('publishes telemetry while running and removes it on shutdown', async () => {
+    const published: Array<{ report: Record<string, unknown>; ttlMs: number }> = [];
+    const removed: string[] = [];
+    const sink = {
+      publish: async (report: any, ttlMs: number) => void published.push({ report, ttlMs }),
+      remove: async (identity: string) => void removed.push(identity),
+    };
+    const handle = await createTemporalWorker({
+      taskQueue: 'orders',
+      namespace: 'ns',
+      activities: { reserveStock: async () => 1, chargeCard: async () => 2 },
+      workerOptions: { identity: 'w-1@host-a', maxConcurrentActivityTaskExecutions: 10 } as never,
+      telemetry: { sink, intervalMs: 1000 },
+      logger: quiet,
+    });
+    const running = handle.run();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(published).toHaveLength(1);
+    const { report, ttlMs } = published[0]!;
+    expect(ttlMs).toBe(3000);
+    // Exactly these keys: counts, names and process stats — no payloads.
+    expect(Object.keys(report).sort()).toEqual([...WORKER_REPORT_KEYS].sort());
+    expect(report).toMatchObject({
+      identity: 'w-1@host-a',
+      namespace: 'ns',
+      taskQueue: 'orders',
+      pid: process.pid,
+      slots: { maxActivities: 10, maxWorkflowTasks: undefined },
+      activities: ['chargeCard', 'reserveStock'],
+    });
+    expect((report.status as { numInFlightActivities: number }).numInFlightActivities).toBe(2);
+    handle.shutdown();
+    await running;
+    expect(removed).toEqual(['w-1@host-a']);
+  });
+
+  it('keeps running when the telemetry sink fails', async () => {
+    const warnings: unknown[] = [];
+    const handle = await createTemporalWorker({
+      taskQueue: 'q',
+      activities: {},
+      telemetry: {
+        sink: {
+          publish: async () => {
+            throw new Error('redis down');
+          },
+        },
+      },
+      logger: { ...quiet, warn: (m: string) => void warnings.push(m) },
+    });
+    const running = handle.run();
+    await new Promise((r) => setTimeout(r, 10));
+    handle.shutdown();
+    await running;
+    expect(warnings).toHaveLength(1);
   });
 
   it('runs until shutdown, then closes the connection it opened', async () => {
