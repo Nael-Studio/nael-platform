@@ -1,0 +1,61 @@
+{
+  "name": "@nl-framework/temporal",
+  "version": "0.6.0",
+  "description": "First-class Temporal (temporal.io) support for nl-framework: a shared lazily-connected TemporalClient module, idempotent workflow starts, schedule upserts, DI-powered activities and a worker bootstrap.",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./worker": {
+      "import": "./dist/worker.js",
+      "types": "./dist/worker.d.ts"
+    },
+    "./testing": {
+      "import": "./dist/testing.js",
+      "types": "./dist/testing.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "bunx tsc --build tsconfig.build.json",
+    "test": "bun test"
+  },
+  "keywords": [
+    "temporal",
+    "temporalio",
+    "workflow",
+    "durable-execution",
+    "worker",
+    "bun",
+    "nl-framework"
+  ],
+  "peerDependencies": {
+    "@nl-framework/core": "^0.6.0",
+    "@temporalio/client": "^1.11.0",
+    "@temporalio/worker": "^1.11.0"
+  },
+  "peerDependenciesMeta": {
+    "@temporalio/worker": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@temporalio/client": "^1.23.0",
+    "@temporalio/common": "^1.23.0",
+    "@temporalio/testing": "^1.23.0",
+    "@temporalio/worker": "^1.23.0",
+    "@temporalio/workflow": "^1.23.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/temporal"
+  }
+}
