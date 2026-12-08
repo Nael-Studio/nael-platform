@@ -22,4 +22,23 @@ export {
   type InMemoryFilter,
   type InMemoryFindOptions,
   type InMemoryRepositoryOptions,
+  type InMemoryAggregateHandler,
+  type InMemoryAggregateOptions,
+  type InMemoryBulkUpsertResult,
+  type InMemoryPaginateOptions,
+  type InMemoryPaginatedResult,
 } from './in-memory-repository';
+export {
+  createFakeFetch,
+  installFakeFetch,
+  restoreFetch,
+  withFakeFetch,
+  withInstantTimers,
+  type FakeFetch,
+  type FakeFetchReply,
+  type FakeFetchRequest,
+  type FakeFetchResponse,
+  type FakeFetchRoute,
+  type FakeFetchUrlMatcher,
+  type InstalledFakeFetch,
+} from './fake-fetch';
