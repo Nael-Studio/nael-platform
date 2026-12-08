@@ -42,6 +42,7 @@ without re-deriving the plan. Numbers match roadmap items.
 14 portal-field-gaps (items 23–26)       — 23/24 independent quick wins (0.4);
                                            25 before 11; 26 after orm write-notifier
                                            review; carries deltas into 02/05/06/07/08/11/13
+15 devtools profiles + temporal swarm    — after 12; 15.1 before 15.2
 ```
 
 ## Index
@@ -62,3 +63,4 @@ without re-deriving the plan. Numbers match roadmap items.
 | [12-devtools-v2.md](12-devtools-v2.md) | Debugging suite + dashboard UX | 0.5 |
 | [13-later-epics.md](13-later-epics.md) | Temporal, queues, events, OTel, Postgres, NATS | 0.6+ |
 | [14-portal-field-gaps.md](14-portal-field-gaps.md) | Eager providers, field fixes, ExecutionContext/Reflector, outbox (items 23–26) | 0.4–0.5 |
+| [15-devtools-profiles-temporal.md](15-devtools-profiles-temporal.md) | Devtools env profiles, panel switches, Temporal swarm panel | 0.8 |
