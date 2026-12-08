@@ -1,6 +1,6 @@
 {
   "name": "@nl-framework/feature-flags",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Feature flags for nl-framework: a seeded flag catalog, per-user, role and percentage targeting, @RequireFeature for HTTP controllers and GraphQL resolvers, and pluggable Mongo or in-memory storage.",
   "type": "module",
   "main": "dist/index.js",
@@ -27,12 +27,12 @@
     "nl-framework"
   ],
   "peerDependencies": {
-    "@nl-framework/auth": "^0.7.0",
-    "@nl-framework/core": "^0.7.0",
-    "@nl-framework/graphql": "^0.7.0",
-    "@nl-framework/http": "^0.7.0",
-    "@nl-framework/logger": "^0.7.0",
-    "@nl-framework/orm": "^0.7.0"
+    "@nl-framework/auth": "^0.8.0",
+    "@nl-framework/core": "^0.8.0",
+    "@nl-framework/graphql": "^0.8.0",
+    "@nl-framework/http": "^0.8.0",
+    "@nl-framework/logger": "^0.8.0",
+    "@nl-framework/orm": "^0.8.0"
   },
   "repository": {
     "type": "git",

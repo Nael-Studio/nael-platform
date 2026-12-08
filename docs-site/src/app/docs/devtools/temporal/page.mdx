@@ -1,0 +1,58 @@
+---
+title: 'Temporal panel · DevTools'
+description: 'See Temporal workers, task-queue backlog and recent workflows in the devtools dashboard.'
+---
+
+import { CodeBlock } from '@/components/shared/simple-code-block';
+
+export const moduleExample = `import { Module } from '@nl-framework/core';
+import { NaelDevtoolsModule } from '@nl-framework/devtools';
+import { TemporalModule } from '@nl-framework/temporal';
+
+@Module({
+  imports: [
+    TemporalModule.forRoot({ address: 'temporal:7233' }),
+    NaelDevtoolsModule.forRoot({
+      enabled: true,
+      temporal: { taskQueues: ['orders-sync', 'payments'] },
+    }),
+  ],
+})
+export class AppModule {}`;
+
+export const workerExample = `import { runTemporalWorker, cacheStoreWorkerReports } from '@nl-framework/temporal/worker';
+
+await runTemporalWorker({
+  taskQueue: 'orders-sync',
+  workflowsPath: import.meta.url,
+  activities,
+  telemetry: { sink: cacheStoreWorkerReports(redisStore) },
+});`;
+
+# Temporal panel
+
+The devtools **Temporal** tab shows every worker polling your task queues,
+grouped by host, with backlog per queue and recent workflows.
+
+## Setup
+
+<CodeBlock language="typescript" code={moduleExample} />
+
+With only this, the panel shows each worker the Temporal server lists as a
+poller, and each queue's backlog. The server is polled only while the tab is open.
+
+## Worker load (optional)
+
+To see slots in use, in-flight work and process CPU/memory, turn on worker
+telemetry. Workers in other processes need a shared store; pass the same store
+to the dashboard as `temporal.reportSource`.
+
+<CodeBlock language="typescript" code={workerExample} />
+
+Reports carry counts, names and process stats only, never payloads.
+
+## Production
+
+The panel is on in the `production` profile, but the recent-workflows list is
+off there by default (`temporal.listWorkflows`). See the devtools README for the
+profile rules.

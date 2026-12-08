@@ -1,6 +1,6 @@
 {
   "name": "@nl-framework/health",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Kubernetes-style liveness and readiness endpoints for nl-framework with pluggable health indicators (Mongo, Redis, Dapr, memory, disk). Terminus-equivalent.",
   "type": "module",
   "main": "dist/index.js",
@@ -29,8 +29,8 @@
     "nl-framework"
   ],
   "peerDependencies": {
-    "@nl-framework/core": "^0.7.0",
-    "@nl-framework/http": "^0.7.0"
+    "@nl-framework/core": "^0.8.0",
+    "@nl-framework/http": "^0.8.0"
   },
   "repository": {
     "type": "git",

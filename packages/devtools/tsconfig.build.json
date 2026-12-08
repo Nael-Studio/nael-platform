@@ -15,6 +15,7 @@
     { "path": "../http/tsconfig.build.json" },
     { "path": "../orm/tsconfig.build.json" },
     { "path": "../graphql/tsconfig.build.json" },
-    { "path": "../scheduler/tsconfig.build.json" }
+    { "path": "../scheduler/tsconfig.build.json" },
+    { "path": "../temporal/tsconfig.build.json" }
   ]
 }

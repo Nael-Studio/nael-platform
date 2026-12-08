@@ -34,6 +34,33 @@ describe('normalizeDevtoolsOptions', () => {
       bufferSizes: {},
       redactKeys: [],
       sampleDocuments: false,
+      profile: 'development',
+      panels: {
+        performance: true,
+        requests: true,
+        orm: true,
+        errors: true,
+        logs: true,
+        graph: true,
+        models: true,
+        routes: true,
+        cache: true,
+        scheduler: true,
+        temporal: true,
+        boot: true,
+        config: true,
+      },
+      readOnly: false,
+      sampleRate: 1,
+      allowSensitiveInProduction: false,
+      temporal: {
+        taskQueues: [],
+        pollIntervalMs: 5000,
+        staleAfterMs: 60_000,
+        listWorkflows: true,
+        uiUrl: undefined,
+        reportSource: undefined,
+      },
     });
   });
 

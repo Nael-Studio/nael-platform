@@ -207,6 +207,37 @@ await runTemporalWorker({
   (concurrency limits, interceptors, `workflowBundle`, …). `connection` reuses
   an existing `NativeConnection`.
 
+### Worker telemetry
+
+Opt in to publishing each worker's status for dashboards such as the devtools
+Temporal panel:
+
+```ts
+import { createTemporalWorker, inProcessWorkerReports, cacheStoreWorkerReports } from '@nl-framework/temporal/worker';
+
+await runTemporalWorker({
+  taskQueue: 'orders-sync',
+  workflowsPath: import.meta.url,
+  activities,
+  // same process as the dashboard (development):
+  telemetry: { sink: inProcessWorkerReports },
+  // separate processes / hosts: a shared CacheStore, e.g. Redis
+  // telemetry: { sink: cacheStoreWorkerReports(redisCacheStore), intervalMs: 5000 },
+});
+```
+
+Every `intervalMs` (default 5000) the worker publishes a `WorkerReport`: its
+Temporal identity (the same string the server lists for its pollers), host,
+pid, task queue, build id, `Worker.getStatus()` counts, configured slot maxima
+(unknown when a slot tuner is used), activity names and process RSS/CPU. It
+never contains workflow or activity arguments, results or payloads. Reports
+expire after three intervals and are removed on shutdown; a failing sink is
+logged at most once a minute and never stops the worker.
+
+`cacheStoreWorkerReports(store, { prefix })` works on any core `CacheStore`. The
+dashboard reads it with the same store passed as the devtools
+`temporal.reportSource`.
+
 ### DI-powered activities
 
 ```ts

@@ -42,6 +42,20 @@ export {
   type ActivityResolver,
   type ActivitySource,
 } from './activities';
+export {
+  inProcessWorkerReports,
+  cacheStoreWorkerReports,
+  createWorkerReporter,
+  WORKER_REPORT_KEYS,
+  type WorkerReport,
+  type WorkerReportSink,
+  type WorkerReportSource,
+  type WorkerReportStore,
+  type WorkerStatusSnapshot,
+  type WorkerReporter,
+  type WorkerReporterOptions,
+  type CacheStoreWorkerReportsOptions,
+} from './telemetry';
 export type {
   TemporalModuleOptions,
   TemporalModuleAsyncOptions,

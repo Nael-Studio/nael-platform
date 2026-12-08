@@ -107,3 +107,31 @@ export const withDevtoolsAccess = (
       routeOptions,
     ),
 });
+
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Wrap a route registration API so that, in read-only mode, state-changing
+ * routes are never registered (they 404 instead of advertising themselves with
+ * a 403). The single enforcement point for `readOnly`.
+ */
+export const withReadOnly = (
+  api: HttpRouteRegistrationApi,
+  readOnly: boolean,
+): HttpRouteRegistrationApi => {
+  if (!readOnly) {
+    return api;
+  }
+  return {
+    get logger() {
+      return api.logger;
+    },
+    resolve: (token) => api.resolve(token),
+    registerRoute: (method, path, handler, routeOptions) => {
+      if (!READ_METHODS.has(String(method).toUpperCase())) {
+        return;
+      }
+      api.registerRoute(method, path, handler, routeOptions);
+    },
+  };
+};

@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Application, DiscoveryService, type ApplicationContext, type ClassType } from '@nl-framework/core';
@@ -13,6 +14,20 @@ import {
 } from './activities';
 import { resolveConnectionOptions, type TemporalConnectionOptions } from './connection-options';
 import type { TemporalLogger } from './interfaces';
+import {
+  createCpuSampler,
+  createWorkerReporter,
+  type WorkerReport,
+  type WorkerReportSink,
+  type WorkerStatusSnapshot,
+} from './telemetry';
+
+export interface TemporalWorkerTelemetryOptions {
+  /** Where to publish (e.g. `inProcessWorkerReports` or `cacheStoreWorkerReports(store)`). */
+  sink: WorkerReportSink;
+  /** Publish interval in ms. Default 5000; reports expire after three intervals. */
+  intervalMs?: number;
+}
 
 export interface TemporalWorkerOptions extends TemporalConnectionOptions {
   /** Task queue to poll. */
@@ -54,6 +69,12 @@ export interface TemporalWorkerOptions extends TemporalConnectionOptions {
   shutdownSignals?: NodeJS.Signals[] | false;
   /** Logger for lifecycle messages. Default `console`. */
   logger?: TemporalLogger;
+  /**
+   * Publish this worker's status (slots, in-flight work, poller state, build
+   * id, activity names, process memory/CPU) for dashboards such as the devtools
+   * Temporal panel. Off by default. Never includes payloads.
+   */
+  telemetry?: false | TemporalWorkerTelemetryOptions;
 }
 
 export interface TemporalWorkerHandle {
@@ -95,6 +116,61 @@ export const discoverActivityClasses = async (app: ApplicationContext): Promise<
   return discovery
     .classesWithMetadata(ACTIVITIES_METADATA_KEY, discovery.getProviderClasses())
     .map((entry: { metatype: ClassType }) => entry.metatype);
+};
+
+const finiteOrUndefined = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+/**
+ * Build the telemetry `collect` function for one worker. Reads only counts and
+ * configuration: the identity the server sees, configured slot maxima (unknown
+ * when a tuner is used), the build id, and process memory/CPU.
+ */
+const buildReportCollector = (
+  worker: Worker,
+  options: TemporalWorkerOptions,
+  namespace: string,
+  activityNames: string[],
+): (() => WorkerReport) => {
+  const compiled = (worker as unknown as { options?: Record<string, unknown> }).options ?? {};
+  const requested = (options.workerOptions ?? {}) as Record<string, unknown>;
+  const host = hostname();
+  const identity =
+    typeof compiled.identity === 'string' && compiled.identity
+      ? compiled.identity
+      : typeof requested.identity === 'string' && requested.identity
+        ? requested.identity
+        : `${process.pid}@${host}`;
+  const buildId =
+    typeof compiled.buildId === 'string'
+      ? compiled.buildId
+      : typeof requested.buildId === 'string'
+        ? requested.buildId
+        : undefined;
+  const slots = {
+    maxWorkflowTasks: finiteOrUndefined(
+      requested.maxConcurrentWorkflowTaskExecutions ?? compiled.maxConcurrentWorkflowTaskExecutions,
+    ),
+    maxActivities: finiteOrUndefined(
+      requested.maxConcurrentActivityTaskExecutions ?? compiled.maxConcurrentActivityTaskExecutions,
+    ),
+  };
+  const startedAt = Date.now();
+  const cpu = createCpuSampler();
+  return () => ({
+    identity,
+    host,
+    pid: process.pid,
+    namespace,
+    taskQueue: options.taskQueue,
+    buildId,
+    startedAt,
+    reportedAt: Date.now(),
+    status: worker.getStatus() as unknown as WorkerStatusSnapshot,
+    slots,
+    activities: [...activityNames].sort(),
+    process: { rssBytes: process.memoryUsage().rss, cpuPercent: cpu() },
+  });
 };
 
 let runtimeConfigured = false;
@@ -184,6 +260,15 @@ export const createTemporalWorker = async (
       activities,
     } as WorkerOptions);
 
+    const reporter = options.telemetry
+      ? createWorkerReporter({
+          sink: options.telemetry.sink,
+          intervalMs: options.telemetry.intervalMs,
+          collect: buildReportCollector(worker, options, resolved.namespace, Object.keys(activities)),
+          logger,
+        })
+      : undefined;
+
     let running: Promise<void> | undefined;
 
     const handle: TemporalWorkerHandle = {
@@ -194,9 +279,11 @@ export const createTemporalWorker = async (
       run() {
         running ??= (async () => {
           logger.info(`${tag} Worker started.`);
+          reporter?.start();
           try {
             await worker.run();
           } finally {
+            await reporter?.stop();
             await cleanup();
             logger.info(`${tag} Worker shut down.`);
           }
@@ -265,3 +352,17 @@ export {
   type TemporalConnectionOptions,
   type ResolvedConnectionOptions,
 } from './connection-options';
+export {
+  inProcessWorkerReports,
+  cacheStoreWorkerReports,
+  createWorkerReporter,
+  WORKER_REPORT_KEYS,
+  type WorkerReport,
+  type WorkerReportSink,
+  type WorkerReportSource,
+  type WorkerReportStore,
+  type WorkerStatusSnapshot,
+  type WorkerReporter,
+  type WorkerReporterOptions,
+  type CacheStoreWorkerReportsOptions,
+} from './telemetry';

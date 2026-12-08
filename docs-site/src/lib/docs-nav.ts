@@ -124,6 +124,12 @@ export const docsNav: DocsNavSection[] = [
     ],
   },
   {
+    title: "DevTools",
+    items: [
+      { title: "Temporal panel", href: "/docs/devtools/temporal" },
+    ],
+  },
+  {
     title: "CLI",
     items: [
       { title: "Overview", href: "/docs/cli" },

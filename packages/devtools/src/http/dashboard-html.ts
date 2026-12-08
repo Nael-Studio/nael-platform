@@ -84,28 +84,43 @@ export const renderDashboardHtml = (options: DashboardHtmlOptions): string => {
   .tree .k { color:var(--muted); }
   .tree .t { color:var(--muted); font-size:11px; margin-left:6px; }
   .redacted { color:var(--warn); }
+  .swarm-hosts { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:10px; }
+  .swarm-host { border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--panel2); }
+  .swarm-host .hd { display:flex; justify-content:space-between; gap:8px; font-size:12px; margin-bottom:8px; }
+  .swarm-cells { display:flex; flex-wrap:wrap; gap:6px; }
+  .swarm-cell { width:26px; height:26px; border-radius:5px; border:2px solid transparent; padding:0; cursor:pointer; }
+  .swarm-cell.sel { border-color:var(--text); }
+  .st-busy { background:#3dd6b5; } .st-idle { background:#2e5d52; } .st-full { background:#f2a33a; } .st-stale { background:#ff6b6b; } .st-polling { background:#6ea8fe; }
+  .swarm-layout { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; }
+  .swarm-layout > .panel { flex:3 1 520px; min-width:0; }
+  .swarm-layout > .panel.side { flex:1 1 260px; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:12px; }
+  .kv span:nth-child(odd) { color:var(--muted); }
+  .seg button { background:transparent; color:var(--muted); border:1px solid var(--border); padding:4px 10px; cursor:pointer; font-size:12px; margin-right:-1px; }
+  .seg button.on { color:var(--text); background:var(--panel2); }
 </style>
 </head>
 <body>
 <header>
   <h1>${title}</h1>
-  <span class="badge">non-production</span>
+  <span class="badge" id="profile">devtools</span>
   <span class="badge live" id="live">connecting…</span>
   <span class="badge" id="conn"></span>
 </header>
 <nav>
-  <button data-tab="perf" class="active">Performance</button>
-  <button data-tab="requests">Requests</button>
-  <button data-tab="orm">ORM queries</button>
-  <button data-tab="errors">Errors</button>
-  <button data-tab="logs">Logs</button>
-  <button data-tab="graph">Dependency graph</button>
-  <button data-tab="models">Data models</button>
-  <button data-tab="routes">Routes</button>
-  <button data-tab="cache">Cache</button>
-  <button data-tab="scheduler">Scheduler</button>
-  <button data-tab="boot">Boot</button>
-  <button data-tab="config">Config</button>
+  <button data-tab="perf" class="active" hidden>Performance</button>
+  <button data-tab="requests" hidden>Requests</button>
+  <button data-tab="orm" hidden>ORM queries</button>
+  <button data-tab="errors" hidden>Errors</button>
+  <button data-tab="logs" hidden>Logs</button>
+  <button data-tab="graph" hidden>Dependency graph</button>
+  <button data-tab="models" hidden>Data models</button>
+  <button data-tab="routes" hidden>Routes</button>
+  <button data-tab="cache" hidden>Cache</button>
+  <button data-tab="scheduler" hidden>Scheduler</button>
+  <button data-tab="temporal" hidden>Temporal</button>
+  <button data-tab="boot" hidden>Boot</button>
+  <button data-tab="config" hidden>Config</button>
 </nav>
 <main>
   <section id="tab-perf"></section>
@@ -118,12 +133,14 @@ export const renderDashboardHtml = (options: DashboardHtmlOptions): string => {
   <section id="tab-routes" hidden></section>
   <section id="tab-cache" hidden></section>
   <section id="tab-scheduler" hidden></section>
+  <section id="tab-temporal" hidden></section>
   <section id="tab-boot" hidden></section>
   <section id="tab-config" hidden></section>
 </main>
 <script>
 var BASE = ${JSON.stringify(options.basePath)};
 var SVGNS = 'http://www.w3.org/2000/svg';
+var READ_ONLY = false;
 function el(t,c,txt){ var n=document.createElement(t); if(c) n.className=c; if(txt!=null) n.textContent=txt; return n; }
 function sel(t){ return document.createElementNS(SVGNS,t); }
 function chip(label,kind){ return el('span','chip '+kind,label); }
@@ -431,12 +448,12 @@ function renderCache(data){
   else { var pt=el('table'); var ph=el('tr'); ['Store','Prefix','Gets','Hits','Misses','Hit rate','Sets','Dels'].forEach(function(hd,i){ ph.append(el('th',i>=2?'num':null,hd)); }); pt.append(ph);
     data.byPrefix.forEach(function(p){ var tr=el('tr'); tr.append(el('td','muted',p.store)); var kc=el('td'); kc.append(el('code',null,p.prefix)); tr.append(kc); tr.append(el('td','num',String(p.gets))); tr.append(el('td','num',String(p.hits))); tr.append(el('td','num',String(p.misses))); tr.append(el('td','num '+rateCls(p.hitRate),pct(p.hitRate))); tr.append(el('td','num',String(p.sets))); tr.append(el('td','num',String(p.deletes))); pt.append(tr); }); preP.append(pt); }
   root.append(preP);
-  var recP=el('div','panel'); recP.append(el('h2',null,'Recent accesses (click a key to invalidate)'));
+  var recP=el('div','panel'); recP.append(el('h2',null,READ_ONLY?'Recent accesses':'Recent accesses (click a key to invalidate)'));
   var recent=(data.recent)||[];
   if(!recent.length){ recP.append(el('div','empty','—')); root.append(recP); return; }
   var dl=el('div','deplist');
   recent.forEach(function(e){ var line=el('div','row'); line.append(el('span','muted',e.store)); line.append(chip(e.op,e.op==='get'?(e.hit?'controller':'resolver'):'module'));
-    if(e.key!=null){ var k=el('code',null,e.key); k.style.cursor='pointer'; k.title='Invalidate this key'; k.addEventListener('click',function(){ invalidateCache(e.key,e.store,line); }); line.append(k); }
+    if(e.key!=null){ var k=el('code',null,e.key); if(!READ_ONLY){ k.style.cursor='pointer'; k.title='Invalidate this key'; k.addEventListener('click',function(){ invalidateCache(e.key,e.store,line); }); } line.append(k); }
     if(e.op==='get') line.append(el('span',e.hit?'yes':'no',e.hit?'hit':'miss'));
     line.append(el('span','muted',ago(e.at))); dl.append(line); });
   recP.append(dl); root.append(recP);
@@ -470,7 +487,7 @@ function renderScheduler(rep){
     tr.append(el('td','num',j.lastDurationMs!=null?fmtMs(j.lastDurationMs):'—'));
     tr.append(el('td','muted',when(j.nextRunAt)));
     var st=el('td'); if(j.running) st.append(el('span','sev-warn','running')); else if(j.lastError) st.append(el('span','sev-bad',j.lastError)); else st.append(el('span','sev-ok', j.runCount?'ok':'idle')); tr.append(st);
-    var rc=el('td'); var out=el('span','row'); var btn=el('button',null,'Run now'); btn.style.cssText='font-size:12px;color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:7px;padding:3px 9px;cursor:pointer;';
+    var rc=el('td'); if(READ_ONLY){ rc.append(el('span','muted','read-only')); tr.append(rc); return; } var out=el('span','row'); var btn=el('button',null,'Run now'); btn.style.cssText='font-size:12px;color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:7px;padding:3px 9px;cursor:pointer;';
     btn.addEventListener('click',function(){ runJob(j.id,out); }); rc.append(btn,out); tr.append(rc);
     t.append(tr);
   });
@@ -607,6 +624,88 @@ function renderLogs(data){
   panel.append(dl); root.append(panel);
 }
 
+/* ---------------- Temporal swarm ---------------- */
+var temporalES=null, temporalSel=null, temporalQueue='all', temporalSnap=null, temporalWf=null;
+var ST_LABEL={busy:'busy',idle:'idle',full:'slots full',stale:'no heartbeat',polling:'polling (load unknown)'};
+function fmtBytes(b){ if(b==null) return '-'; return Math.round(b/1048576)+' MB'; }
+function fmtAge(ms){ if(ms==null) return '-'; if(ms<1000) return ms+' ms'; return (Math.round(ms/100)/10)+' s'; }
+function renderTemporal(snap){
+  temporalSnap=snap;
+  var root=document.getElementById('tab-temporal'); root.replaceChildren();
+  var head=el('div','row'); head.style.marginBottom='12px';
+  head.append(el('span',snap.connected?'sev-ok':'sev-bad',snap.connected?'connected':'not connected'));
+  if(snap.address) head.append(el('code',null,snap.address+' · '+(snap.namespace||'')));
+  if(snap.error) head.append(el('span','sev-warn',snap.error));
+  var seg=el('span','seg'); ['all'].concat(snap.queues.map(function(q){ return q.name; })).forEach(function(q){
+    var b=el('button',temporalQueue===q?'on':null,q==='all'?'All queues':q); b.type='button';
+    b.addEventListener('click',function(){ temporalQueue=q; renderTemporal(temporalSnap); }); seg.append(b); });
+  head.append(seg); root.append(head);
+  var inQueue=function(w){ return temporalQueue==='all'||w.taskQueues.indexOf(temporalQueue)>=0; };
+  var all=[]; snap.hosts.forEach(function(h){ h.workers.forEach(function(w){ if(inQueue(w)) all.push(w); }); });
+  var count=function(st){ return all.filter(function(w){ return w.state===st; }).length; };
+  var stats=el('div','stats');
+  function stat(v,label,cls){ var x=el('div','stat'); var b=el('b',cls||null,String(v)); x.append(b, el('span',null,label)); return x; }
+  stats.append(stat(all.length,'workers'),stat(count('busy'),'busy','sev-ok'),stat(count('idle'),'idle'),stat(count('full'),'slots full','sev-warn'),stat(count('stale'),'no heartbeat','sev-bad'),stat(count('polling'),'load unknown'));
+  root.append(stats);
+  if(!snap.queues.length){ root.append(el('div','empty','No task queues yet. Name them in temporal.taskQueues, or enable worker telemetry.')); return; }
+  var layout=el('div','swarm-layout');
+  var hostsP=el('div','panel'); var h2=el('h2',null,'Hosts'); var legend=el('span','row');
+  ['busy','idle','full','stale','polling'].forEach(function(st){ var i=el('span','swarm-cell st-'+st); i.style.cssText='width:10px;height:10px;display:inline-block;cursor:default'; var l=el('span','muted',ST_LABEL[st]); legend.append(i,l); });
+  h2.append(legend); hostsP.append(h2);
+  var grid=el('div','swarm-hosts');
+  snap.hosts.forEach(function(h){
+    var ws=h.workers.filter(inQueue); if(!ws.length) return;
+    var card=el('div','swarm-host'); var hd=el('div','hd'); hd.append(el('code',null,h.host));
+    var meta=[]; if(h.cpuPercent!=null) meta.push('cpu '+Math.round(h.cpuPercent)+'%'); if(h.rssBytes!=null) meta.push('mem '+fmtBytes(h.rssBytes));
+    hd.append(el('span','muted',meta.join(' · '))); card.append(hd);
+    var cells=el('div','swarm-cells');
+    ws.forEach(function(w){ var b=el('button','swarm-cell st-'+w.state+(temporalSel===w.identity?' sel':'')); b.type='button'; b.title=w.identity+' · '+ST_LABEL[w.state]; b.setAttribute('aria-label',b.title);
+      b.addEventListener('click',function(){ temporalSel=w.identity; renderTemporal(temporalSnap); }); cells.append(b); });
+    card.append(cells); grid.append(card);
+  });
+  hostsP.append(grid); layout.append(hostsP);
+  var side=el('div','panel side'); side.append(el('h2',null,'Selected worker'));
+  var sel=all.filter(function(w){ return w.identity===temporalSel; })[0]||all[0];
+  if(!sel){ side.append(el('div','empty','No workers seen on this queue.')); }
+  else {
+    side.append(el('code',null,sel.identity)); var st=el('div',null); st.style.margin='8px 0'; st.append(el('span','chip st-'+sel.state,ST_LABEL[sel.state])); side.append(st);
+    var kv=el('div','kv');
+    function row(k,v){ kv.append(el('span',null,k), el('span',null,v==null?'-':String(v))); }
+    row('task queues',sel.taskQueues.join(', ')); row('last seen',sel.lastSeenAt?ago(sel.lastSeenAt):'-'); if(sel.ratePerSecond!=null) row('poll rate',Math.round(sel.ratePerSecond*10)/10+' /s');
+    if(sel.load){ var L=sel.load;
+      row('activity slots',L.inFlightActivities+' / '+(L.maxActivities==null?'?':L.maxActivities));
+      row('workflow tasks',L.inFlightWorkflowTasks+' / '+(L.maxWorkflowTasks==null?'?':L.maxWorkflowTasks));
+      row('cached workflows',L.cachedWorkflows); row('build id',L.buildId); row('pollers',(L.workflowPollerState||'-')+' / '+(L.activityPollerState||'-')); row('up since',ago(L.startedAt));
+      side.append(kv); side.append(el('div','muted','Activities')); side.append(el('div',null,(L.activities||[]).join(', ')||'-'));
+    } else { side.append(kv); var hint=el('div','muted','Load unknown: enable worker telemetry with '); hint.append(el('code',null,'telemetry: { sink }')); hint.style.marginTop='8px'; side.append(hint); }
+    if(snap.uiUrl){ var a=el('a',null,'Open task queue in Temporal UI'); a.href=snap.uiUrl+'/namespaces/'+encodeURIComponent(snap.namespace||'default')+'/task-queues/'+encodeURIComponent(sel.taskQueues[0]||''); a.target='_blank'; a.rel='noopener'; a.style.cssText='display:block;margin-top:10px;color:var(--accent)'; side.append(a); }
+  }
+  layout.append(side); root.append(layout);
+  var qP=el('div','panel'); qP.append(el('h2',null,'Task queues'));
+  var t=el('table'); var tr=el('tr'); ['Queue','Workers','Workflow backlog','Activity backlog','Oldest task','Dispatch /s'].forEach(function(x,i){ tr.append(el('th',i?'num':null,x)); }); t.append(tr);
+  snap.queues.forEach(function(q){ var r=el('tr'); r.append(el('td',null,q.name)); r.append(el('td','num',String(q.workers)));
+    r.append(el('td','num',q.workflow.backlog==null?'—':String(q.workflow.backlog))); r.append(el('td','num'+((q.activity.backlog||0)>100?' sev-warn':''),q.activity.backlog==null?'—':String(q.activity.backlog)));
+    var age=Math.max(q.workflow.backlogAgeMs||0,q.activity.backlogAgeMs||0); r.append(el('td','num',q.workflow.backlogAgeMs==null&&q.activity.backlogAgeMs==null?'—':fmtAge(age)));
+    var dr=(q.workflow.dispatchRate||0)+(q.activity.dispatchRate||0); r.append(el('td','num',q.workflow.dispatchRate==null&&q.activity.dispatchRate==null?'—':String(Math.round(dr*10)/10)));
+    if(q.error){ r.title=q.error; r.className='sev-bad'; } t.append(r); });
+  qP.append(t); root.append(qP);
+  if(snap.listWorkflows && temporalQueue!=='all'){
+    var wP=el('div','panel'); wP.append(el('h2',null,'Recent workflows on '+temporalQueue)); var list=el('div','deplist'); list.append(el('div','muted','loading…')); wP.append(list); root.append(wP);
+    var cached=temporalWf&&temporalWf.queue===temporalQueue&&Date.now()-temporalWf.at<30000;
+    (cached?Promise.resolve(temporalWf.data):load('/api/temporal/workflows?queue='+encodeURIComponent(temporalQueue)+'&limit=20')).then(function(d){ temporalWf={queue:temporalQueue,at:cached?temporalWf.at:Date.now(),data:d}; list.replaceChildren();
+      if(!d.workflows.length){ list.append(el('div','empty','No workflows.')); return; }
+      d.workflows.forEach(function(w){ var line=el('div','row'); var bad=w.status==='FAILED'||w.status==='TIMED_OUT'||w.status==='TERMINATED';
+        line.append(el('span',bad?'sev-bad':(w.status==='RUNNING'?'sev-warn':'sev-ok'),w.status||'?')); line.append(el('span',null,w.type||'')); line.append(el('code',null,w.workflowId)); if(w.startTime) line.append(el('span','muted',ago(w.startTime))); list.append(line); });
+    }).catch(function(e){ list.replaceChildren(el('div','empty',String(e))); });
+  } else if(snap.listWorkflows){ var hintP=el('div','panel'); hintP.append(el('div','muted','Pick a task queue to see its recent workflows.')); root.append(hintP); }
+}
+function openTemporal(){
+  load('/api/temporal').then(renderTemporal).catch(function(e){ document.getElementById('tab-temporal').replaceChildren(el('div','empty',String(e))); });
+  if(window.EventSource && !temporalES){ temporalES=new EventSource(BASE+'/api/temporal/stream');
+    temporalES.addEventListener('temporal',function(e){ try{ renderTemporal(JSON.parse(e.data)); }catch(_){} }); }
+}
+function closeTemporal(){ if(temporalES){ temporalES.close(); temporalES=null; } }
+
 /* ---------------- tabs + boot ---------------- */
 var loaded={graph:false,models:false,routes:false,config:false,boot:false};
 function ensureGraph(){ if(loaded.graph) return; loaded.graph=true; load('/api/graph').then(renderGraph).catch(function(e){ document.getElementById('tab-graph').append(el('div','empty',String(e))); }); }
@@ -621,7 +720,9 @@ function refreshLogs(){ load('/api/logs').then(renderLogs).catch(function(e){ do
 function refreshCache(){ load('/api/cache').then(renderCache).catch(function(e){ document.getElementById('tab-cache').replaceChildren(el('div','empty',String(e))); }); }
 function refreshScheduler(){ load('/api/scheduler').then(renderScheduler).catch(function(e){ document.getElementById('tab-scheduler').replaceChildren(el('div','empty',String(e))); }); }
 
-var TABS=['perf','requests','orm','errors','logs','graph','models','routes','cache','scheduler','boot','config'];
+var TABS=['perf','requests','orm','errors','logs','graph','models','routes','cache','scheduler','temporal','boot','config'];
+/* Dashboard tab id -> panel id from /api/panels. */
+function panelOf(tab){ return tab==='perf'?'performance':tab; }
 document.querySelectorAll('nav button').forEach(function(btn){ btn.addEventListener('click',function(){
   document.querySelectorAll('nav button').forEach(function(b){ b.classList.toggle('active', b===btn); });
   var tab=btn.dataset.tab;
@@ -637,12 +738,28 @@ document.querySelectorAll('nav button').forEach(function(btn){ btn.addEventListe
   if(tab==='logs') refreshLogs();
   if(tab==='cache') refreshCache();
   if(tab==='scheduler') refreshScheduler();
+  if(tab==='temporal' && typeof openTemporal==='function') openTemporal();
+  if(tab!=='temporal' && typeof closeTemporal==='function') closeTemporal();
 }); });
 
-load('/api/metrics').then(renderMetrics).catch(function(){});
-startStream();
+/* Show only the panels the server mounted (profile + panel switches). */
+function applyPanels(info){
+  var enabled={}; (info.panels||[]).forEach(function(p){ enabled[p.id]=true; });
+  READ_ONLY=!!info.readOnly;
+  var badge=info.profile+(info.readOnly?' · read-only':'')+(info.sampleRate<1?' · sampled '+Math.round(info.sampleRate*1000)/10+'%':'');
+  document.getElementById('profile').textContent=badge;
+  var first=null;
+  document.querySelectorAll('nav button').forEach(function(b){ var on=!!enabled[panelOf(b.dataset.tab)]; b.hidden=!on; if(on&&!first) first=b; });
+  if(enabled.performance){ load('/api/metrics').then(renderMetrics).catch(function(){}); startStream(); }
+  else { document.getElementById('live').textContent='metrics off'; if(first) first.click(); else document.getElementById('tab-perf').replaceChildren(el('div','empty','No panels are enabled.')); }
+  if(enabled.requests||enabled.orm||enabled.errors||enabled.logs||enabled.cache) startEvents();
+}
+load('/api/panels').then(applyPanels).catch(function(){
+  /* Older server without /api/panels: show every tab. */
+  applyPanels({profile:'development',readOnly:false,sampleRate:1,panels:TABS.filter(function(t){ return t!=='temporal'; }).map(function(t){ return {id:panelOf(t)}; })});
+});
 /* Live: refresh the active debugger tab as fresh events arrive. */
-(function(){ if(!window.EventSource) return; var ev=new EventSource(BASE+'/api/events/stream');
+function startEvents(){ if(!window.EventSource) return; var ev=new EventSource(BASE+'/api/events/stream');
   var active=function(){ var b=document.querySelector('nav button.active'); return b?b.dataset.tab:'perf'; };
   var pending=false; function schedule(fn){ if(pending) return; pending=true; setTimeout(function(){ pending=false; fn(); },600); }
   ev.addEventListener('request:end',function(){ if(active()==='requests') schedule(refreshRequests); });
@@ -650,7 +767,7 @@ startStream();
   ev.addEventListener('exception',function(){ if(active()==='errors') schedule(refreshErrors); });
   ev.addEventListener('log',function(){ if(active()==='logs') schedule(refreshLogs); });
   ev.addEventListener('cache',function(){ if(active()==='cache') schedule(refreshCache); });
-})();
+}
 </script>
 </body>
 </html>`;
