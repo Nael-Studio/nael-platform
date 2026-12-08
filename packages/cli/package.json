@@ -27,5 +27,10 @@
   "config": {
     "frameworkVersion": "^0.6.0",
     "bunVersion": "1.1.22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nael-Studio/nael-platform.git",
+    "directory": "packages/cli"
   }
 }
