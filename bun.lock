@@ -316,6 +316,21 @@
         "@nl-framework/logger": "^0.6.0",
       },
     },
+    "packages/rbac": {
+      "name": "@nl-framework/rbac",
+      "version": "0.6.0",
+      "peerDependencies": {
+        "@nl-framework/auth": "^0.6.0",
+        "@nl-framework/core": "^0.6.0",
+        "@nl-framework/graphql": "^0.6.0",
+        "@nl-framework/http": "^0.6.0",
+        "@nl-framework/orm": "^0.6.0",
+        "graphql": "^16.11.0",
+      },
+      "optionalPeers": [
+        "@nl-framework/orm",
+      ],
+    },
     "packages/scheduler": {
       "name": "@nl-framework/scheduler",
       "version": "0.6.0",
@@ -590,6 +605,8 @@
     "@nl-framework/orm": ["@nl-framework/orm@workspace:packages/orm"],
 
     "@nl-framework/platform": ["@nl-framework/platform@workspace:packages/platform"],
+
+    "@nl-framework/rbac": ["@nl-framework/rbac@workspace:packages/rbac"],
 
     "@nl-framework/scheduler": ["@nl-framework/scheduler@workspace:packages/scheduler"],
 
