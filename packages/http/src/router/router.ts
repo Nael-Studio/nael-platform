@@ -7,6 +7,14 @@ import type {
   RequestContext,
 } from '../interfaces/http';
 import { createRouteMatcher, extractParams } from './path-utils';
+import {
+  decodeText,
+  parseFormData,
+  parseJsonBody,
+  readBodyBytes,
+  resolveBodyLimits,
+  type BodyLimits,
+} from './body-reader';
 import { listHttpGuards, listHttpInterceptors } from '../registry';
 import { listAppliedGuards } from '../guards/metadata';
 import { createHttpGuardExecutionContext } from '../guards/execution-context';
@@ -61,10 +69,15 @@ export class Router {
     private readonly options: {
       versioning?: HttpVersioningOptions;
       logger?: Logger;
+      bodyLimit?: number;
+      multipartBodyLimit?: number;
     } = {},
   ) {
     this.logger = options.logger;
+    this.bodyLimits = resolveBodyLimits(options);
   }
+
+  private readonly bodyLimits: BodyLimits;
 
   setLogger(logger: Logger): void {
     this.logger = logger;
@@ -518,27 +531,34 @@ export class Router {
     return dispatch(0);
   }
 
+  /**
+   * Parse the body by content type. Every branch reads through
+   * {@link readBodyBytes}, so no body larger than the configured limit is
+   * buffered, even for unauthenticated requests (guards run after parsing).
+   */
   private async readBody(request: Request): Promise<unknown> {
     const contentType = request.headers.get('content-type') ?? '';
 
+    if (contentType.includes('multipart/form-data')) {
+      const bytes = await readBodyBytes(request, this.bodyLimits.multipart);
+      return this.readMultipartBody(await parseFormData(bytes, contentType));
+    }
+
+    const bytes = await readBodyBytes(request, this.bodyLimits.body);
+
     if (contentType.includes('application/json')) {
-      return request.json();
+      return parseJsonBody(bytes);
     }
 
     if (contentType.includes('application/x-www-form-urlencoded')) {
-      const formData = await request.formData();
-      return Object.fromEntries(formData.entries());
-    }
-
-    if (contentType.includes('multipart/form-data')) {
-      return this.readMultipartBody(request);
+      return Object.fromEntries(new URLSearchParams(decodeText(bytes)).entries());
     }
 
     if (contentType.includes('text/')) {
-      return request.text();
+      return decodeText(bytes);
     }
 
-    return request.arrayBuffer();
+    return bytes.buffer;
   }
 
   /**
@@ -546,8 +566,7 @@ export class Router {
    * as `UploadedFileHandle`). Repeated field names collect into arrays so both
    * `@UploadedFiles()` and multi-value text fields work.
    */
-  private async readMultipartBody(request: Request): Promise<Record<string, unknown>> {
-    const formData = await request.formData();
+  private readMultipartBody(formData: FormData): Record<string, unknown> {
     const result: Record<string, unknown> = {};
 
     for (const [name, value] of formData.entries()) {

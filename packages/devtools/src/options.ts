@@ -22,6 +22,7 @@ export const normalizeDevtoolsOptions = (
 ): NormalizedDevtoolsOptions => ({
   enabled: options.enabled ?? false,
   allowInProduction: options.allowInProduction ?? false,
+  allowRemote: options.allowRemote ?? false,
   basePath: normalizeBasePath(options.basePath),
   title: options.title?.trim() || DEFAULT_DASHBOARD_TITLE,
   maxSamples: positiveInt(options.maxSamples, 2000),

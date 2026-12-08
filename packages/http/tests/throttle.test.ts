@@ -60,8 +60,8 @@ describe('HTTP rate limiting', () => {
     return app;
   };
 
-  const hit = (path: string, headers?: Record<string, string>) =>
-    app!.handle(new Request(`${ORIGIN}${path}`, { headers }));
+  const hit = (path: string, headers?: Record<string, string>, clientAddress = '10.0.0.1') =>
+    app!.handle(new Request(`${ORIGIN}${path}`, { headers }), { clientAddress });
 
   afterEach(async () => {
     await app?.close();
@@ -96,13 +96,47 @@ describe('HTTP rate limiting', () => {
     expect((await hit('/api/other')).status).toBe(200);
   });
 
-  it('isolates counts per client key', async () => {
+  it('isolates counts per client socket address', async () => {
     await boot();
-    await hit('/api/limited', { 'x-forwarded-for': '1.1.1.1' });
-    await hit('/api/limited', { 'x-forwarded-for': '1.1.1.1' });
-    expect((await hit('/api/limited', { 'x-forwarded-for': '1.1.1.1' })).status).toBe(429);
-    // Different client → fresh budget.
-    expect((await hit('/api/limited', { 'x-forwarded-for': '2.2.2.2' })).status).toBe(200);
+    await hit('/api/limited', {}, '1.1.1.1');
+    await hit('/api/limited', {}, '1.1.1.1');
+    expect((await hit('/api/limited', {}, '1.1.1.1')).status).toBe(429);
+    // A different client is unaffected.
+    expect((await hit('/api/limited', {}, '2.2.2.2')).status).toBe(200);
+  });
+
+  it('ignores a client-supplied X-Forwarded-For by default', async () => {
+    await boot();
+    await hit('/api/limited', { 'x-forwarded-for': '9.9.9.1' });
+    await hit('/api/limited', { 'x-forwarded-for': '9.9.9.2' });
+    // Rotating the header does not earn a fresh bucket.
+    expect((await hit('/api/limited', { 'x-forwarded-for': '9.9.9.3' })).status).toBe(429);
+  });
+
+  it('with trustProxy, keys on the address the trusted proxy saw', async () => {
+    await boot({ trustProxy: 1 });
+    // The proxy (socket 10.0.0.1) appends the real client 3.3.3.3; the client
+    // prepended a forged value that must be ignored.
+    const via = (forged: string) => ({ 'x-forwarded-for': `${forged}, 3.3.3.3` });
+    await hit('/api/limited', via('7.7.7.1'));
+    await hit('/api/limited', via('7.7.7.2'));
+    expect((await hit('/api/limited', via('7.7.7.3'))).status).toBe(429);
+    expect((await hit('/api/limited', { 'x-forwarded-for': '4.4.4.4' })).status).toBe(200);
+  });
+
+  it('keys on the real socket address when served by listen()', async () => {
+    await boot();
+    const server = await app!.listen(0);
+    const url = `http://127.0.0.1:${server.port}/api/limited`;
+    await fetch(url, { headers: { 'x-forwarded-for': '1.0.0.1' } });
+    await fetch(url, { headers: { 'x-forwarded-for': '1.0.0.2' } });
+    expect((await fetch(url, { headers: { 'x-forwarded-for': '1.0.0.3' } })).status).toBe(429);
+  });
+
+  it('does not let concurrent requests exceed the limit', async () => {
+    await boot();
+    const results = await Promise.all(Array.from({ length: 10 }, () => hit('/api/limited')));
+    expect(results.filter((r) => r.status === 200)).toHaveLength(2);
   });
 
   it('honours a custom keyResolver', async () => {

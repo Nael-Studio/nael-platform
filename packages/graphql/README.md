@@ -121,6 +121,27 @@ await app.listen(4000);       // HTTP GraphQL + ws://.../graphql on the same por
 See `examples/graphql-subscriptions` for a runnable chat feed with an end-to-end
 WebSocket test.
 
+## Query limits and production settings
+
+Every operation, over HTTP and WebSocket, is validated against a depth limit
+(15 levels) and an alias limit (30 aliased fields). Change or disable them per
+application:
+
+```ts
+createGraphqlApplication(AppModule, {
+  maxDepth: 10,          // `false` disables
+  maxAliases: 20,        // `false` disables
+  validationRules: [],   // extra graphql-js validation rules
+  introspection: false,  // default: NODE_ENV !== 'production'
+  includeStacktraceInErrorResponses: false, // default: NODE_ENV !== 'production'
+  formatError: (formatted) => formatted,    // mask or rewrite errors
+});
+```
+
+Introspection and stack traces follow `NODE_ENV`, and Bun does not set it, so
+set `NODE_ENV=production` (or the options above) in production. The
+`introspection` setting also applies to subscription sockets.
+
 ## License
 
 Apache-2.0

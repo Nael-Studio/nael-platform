@@ -26,6 +26,7 @@ describe('normalizeDevtoolsOptions', () => {
     expect(normalized).toEqual({
       enabled: false,
       allowInProduction: false,
+      allowRemote: false,
       basePath: DEFAULT_BASE_PATH,
       title: DEFAULT_DASHBOARD_TITLE,
       maxSamples: 2000,

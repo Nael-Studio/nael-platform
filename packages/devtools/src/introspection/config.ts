@@ -21,7 +21,24 @@ export const DEFAULT_REDACT_KEYS: readonly string[] = [
   'connectionstring',
   'connection_string',
   'dsn',
+  // Broad catch-alls: over-redacting a debug view is cheaper than leaking.
+  'pass',
+  'key',
+  'cookie',
+  'salt',
+  'cert',
+  'jwt',
 ];
+
+/** `scheme://user:pass@host` — credentials embedded in a connection URI. */
+const URI_USERINFO = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#\s]*@)/i;
+
+/**
+ * Mask credentials embedded in URI-shaped strings (`mongodb://admin:pw@db`)
+ * whatever their key is called, so `database.uri` or `redis.url` stay readable
+ * without exposing the password.
+ */
+export const maskUriCredentials = (value: string): string => value.replace(URI_USERINFO, `$1${'•••'}@`);
 
 const REDACTED = '•••';
 
@@ -102,6 +119,14 @@ export const buildConfigTree = (config: unknown, options: ConfigTreeOptions = {}
 
     if (typeof value === 'function' || typeof value === 'symbol' || value === undefined) {
       return { key, kind: 'leaf', type: 'object', value: String(value), redacted: false };
+    }
+
+    if (typeof value === 'string') {
+      const masked = maskUriCredentials(value);
+      if (masked !== value) {
+        redactedCount += 1;
+        return { key, kind: 'leaf', type: 'string', value: masked, redacted: true };
+      }
     }
 
     return { key, kind: 'leaf', type: leafType(value), value: stringifyLeaf(value), redacted: false };

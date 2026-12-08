@@ -13,6 +13,14 @@ export interface NaelDevtoolsOptions {
    * true logs a loud warning.
    */
   allowInProduction?: boolean;
+  /**
+   * Serve the dashboard to non-loopback clients and on any `Host`. Defaults to
+   * `false`: only requests from 127.0.0.1/::1 addressed to `localhost`,
+   * `127.0.0.1`, `[::1]` or `*.localhost` are answered, even though the HTTP
+   * server binds every interface. Turn on only behind your own auth (global
+   * HTTP guards also apply to devtools routes).
+   */
+  allowRemote?: boolean;
   /** Base path the dashboard + JSON API mount under. Defaults to `/__nael`. */
   basePath?: string;
   /** Title shown in the dashboard shell. Defaults to `Nael DevTools`. */
@@ -52,6 +60,7 @@ export interface DevtoolsBufferSizes {
 export interface NormalizedDevtoolsOptions {
   enabled: boolean;
   allowInProduction: boolean;
+  allowRemote: boolean;
   basePath: string;
   title: string;
   maxSamples: number;

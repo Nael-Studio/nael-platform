@@ -3,7 +3,13 @@ import { Application } from '@nl-framework/core';
 import { Logger, LoggerFactory } from '@nl-framework/logger';
 import { ApolloServer, HeaderMap } from '@apollo/server';
 import type { HTTPGraphQLRequest, HTTPGraphQLResponse } from '@apollo/server';
-import type { GraphQLFormattedError, GraphQLSchema } from 'graphql';
+import type { GraphQLFormattedError, GraphQLSchema, ValidationRule } from 'graphql';
+import type { ApolloServerOptions } from '@apollo/server';
+import {
+  buildQueryLimitRules,
+  buildTransportValidationRules,
+  type GraphqlQueryLimitOptions,
+} from './security/validation-rules';
 import { buildSubgraphSchema } from '@apollo/subgraph';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RequestContext } from '@nl-framework/http';
@@ -50,6 +56,25 @@ export interface GraphqlServerOptions {
   pubsub?: PubSub;
   /** Enable `graphql-ws` subscriptions on `listen()` (`true` or config). */
   subscriptions?: boolean | GraphqlSubscriptionsOptions;
+  /**
+   * Allow schema introspection over HTTP and WebSocket. Defaults to
+   * `process.env.NODE_ENV !== 'production'`. Bun does not set `NODE_ENV`, so
+   * set it (or this option) explicitly in production.
+   */
+  introspection?: boolean;
+  /** Max selection depth per operation (HTTP and WebSocket). Defaults to 15; `false` disables. */
+  maxDepth?: number | false;
+  /** Max aliased fields per document (HTTP and WebSocket). Defaults to 30; `false` disables. */
+  maxAliases?: number | false;
+  /** Extra validation rules, applied over HTTP and WebSocket. */
+  validationRules?: ValidationRule[];
+  /** Apollo `formatError`: rewrite or mask errors before they reach clients. */
+  formatError?: ApolloServerOptions<GraphqlContext>['formatError'];
+  /**
+   * Include stack traces in error responses. Defaults to
+   * `process.env.NODE_ENV !== 'production'` (Apollo's default).
+   */
+  includeStacktraceInErrorResponses?: boolean;
 }
 
 export interface GraphqlApplicationOptions extends ApplicationOptions, GraphqlServerOptions { }
@@ -326,6 +351,7 @@ export class GraphqlApplication {
     const handlers = createGraphqlWsHandlers({
       schema: this.executableSchema,
       onConnect,
+      validationRules: buildTransportValidationRules(this.queryLimitOptions()),
       allowedOrigins: typeof subsConfig === 'object' ? subsConfig.allowedOrigins : undefined,
       buildContext: async (connectionContext) => {
         const base = { ...connectionContext };
@@ -365,6 +391,7 @@ export class GraphqlApplication {
         ? createGraphqlWsHandlers({
           schema: this.executableSchema,
           onConnect,
+          validationRules: buildTransportValidationRules(this.queryLimitOptions()),
           allowedOrigins: typeof subsConfig === 'object' ? subsConfig.allowedOrigins : undefined,
           buildContext: async (connectionContext) => {
             const base = { ...connectionContext };
@@ -451,6 +478,16 @@ export class GraphqlApplication {
     this.startPromise = undefined;
   }
 
+  /** Introspection and query limits shared by the HTTP and WebSocket transports. */
+  private queryLimitOptions(): GraphqlQueryLimitOptions {
+    return {
+      introspection: this.options.introspection ?? process.env.NODE_ENV !== 'production',
+      maxDepth: this.options.maxDepth,
+      maxAliases: this.options.maxAliases,
+      validationRules: this.options.validationRules,
+    };
+  }
+
   private async ensureApolloServer({ start }: { start: boolean }): Promise<ApolloServer<GraphqlContext>> {
     if (!this.apolloServer) {
       const builder = new GraphqlSchemaBuilder();
@@ -473,13 +510,22 @@ export class GraphqlApplication {
         resolvers: artifacts.resolvers,
       });
 
+      const limits = this.queryLimitOptions();
+      const serverOptions = {
+        introspection: limits.introspection,
+        validationRules: buildQueryLimitRules(limits),
+        formatError: this.options.formatError,
+        includeStacktraceInErrorResponses: this.options.includeStacktraceInErrorResponses,
+      };
       this.apolloServer = this.options.federation?.enabled
         ? new ApolloServer<GraphqlContext>({
           schema: this.executableSchema,
+          ...serverOptions,
         })
         : new ApolloServer<GraphqlContext>({
           typeDefs: artifacts.document,
           resolvers: artifacts.resolvers,
+          ...serverOptions,
         });
     }
 

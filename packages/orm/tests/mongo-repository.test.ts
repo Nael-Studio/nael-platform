@@ -370,3 +370,69 @@ describe('MongoRepository', () => {
     );
   });
 });
+
+describe('MongoRepository write safety', () => {
+  const softDeleteMetadata: DocumentMetadata = {
+    target: TestDoc,
+    collection: 'test',
+    timestamps: false,
+    softDelete: true,
+    indexes: [],
+  };
+
+  const seed = () => {
+    const liveId = '507f1f77bcf86cd799439011';
+    const deletedId = '507f1f77bcf86cd799439012';
+    const store = new Map<string | ObjectId, StoredEntity>([
+      [liveId, { _id: liveId, id: liveId, name: 'live', deletedAt: null }],
+      [deletedId, { _id: deletedId, id: deletedId, name: 'deleted', deletedAt: new Date() }],
+    ]);
+    const collection = createCollection(store) as unknown as Collection<TestEntity & BaseDocument>;
+    return { store, liveId, deletedId, repository: new MongoRepository<TestEntity>(collection, softDeleteMetadata) };
+  };
+
+  it('rejects operator objects passed as an id instead of matching any document', async () => {
+    const { repository, store, liveId } = seed();
+    const injected = { $ne: null } as unknown as string;
+
+    await expect(repository.findById(injected)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(
+      repository.save({ id: injected, name: 'hijacked' } as never),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(repository.findById('' as string)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(store.get(liveId)?.name).toBe('live');
+  });
+
+  it('save() does not modify or resurrect a soft-deleted document', async () => {
+    const { repository, store, deletedId } = seed();
+
+    await expect(
+      repository.save({ id: deletedId, name: 'revived', deletedAt: null } as never),
+    ).rejects.toThrow();
+    expect(store.get(deletedId)?.name).toBe('deleted');
+    expect(store.get(deletedId)?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('save() can write to a soft-deleted document with withDeleted', async () => {
+    const { repository, store, deletedId } = seed();
+    await repository.save({ id: deletedId, name: 'edited' } as never, { withDeleted: true });
+    expect(store.get(deletedId)?.name).toBe('edited');
+  });
+
+  it('updateMany() excludes soft-deleted documents unless withDeleted is set', async () => {
+    const filters: unknown[] = [];
+    const collection = {
+      updateMany: async (filter: unknown) => {
+        filters.push(filter);
+        return { modifiedCount: 0 };
+      },
+    } as unknown as Collection<TestEntity & BaseDocument>;
+    const repository = new MongoRepository<TestEntity>(collection, softDeleteMetadata);
+
+    await repository.updateMany({ name: 'x' } as never, { name: 'y' } as never);
+    await repository.updateMany({ name: 'x' } as never, { name: 'y' } as never, { withDeleted: true });
+
+    expect(JSON.stringify(filters[0])).toContain('deletedAt');
+    expect(filters[1]).toEqual({ name: 'x' });
+  });
+});

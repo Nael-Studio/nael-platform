@@ -20,7 +20,7 @@ import type {
 } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import { plainToInstance } from 'class-transformer';
-import { transformAndValidate, type CacheStore, type ClassType } from '@nl-framework/core';
+import { ApplicationException, transformAndValidate, type CacheStore, type ClassType } from '@nl-framework/core';
 import type {
   DocumentMetadata,
   BaseDocument,
@@ -776,12 +776,14 @@ export class MongoRepository<T extends object> extends OrmRepository<
 
   async save(
     entity: Partial<T> & { id?: string; _id?: string | ObjectId },
-    options: WriteOptions = {},
+    options: UpdateOneOptions = {},
   ): Promise<OrmEntityDocument<T>> {
     const identifier = entity.id ?? entity._id;
 
     if (identifier !== undefined && identifier !== null) {
-      const filter = this.buildIdFilter(identifier);
+      // Soft-deleted documents are excluded like in updateOne(); use restore()
+      // or pass `withDeleted` to write to one.
+      const filter = this.applyFilter(this.buildIdFilter(identifier), options.withDeleted);
       const { id, _id, ...rest } = entity;
       let value: object = rest as object;
       if (this.hasHooks('beforeUpdate')) {
@@ -821,11 +823,20 @@ export class MongoRepository<T extends object> extends OrmRepository<
     return this.insertOne(entity as OptionalUnlessRequiredId<T>, options);
   }
 
-  async updateMany(filter: Filter<T>, update: Partial<T>, options: UpdateOptions = {}): Promise<number> {
+  /**
+   * Update every matching document. Soft-deleted documents are excluded unless
+   * `withDeleted` is set.
+   */
+  async updateMany(
+    filter: Filter<T>,
+    update: Partial<T>,
+    options: UpdateOptions & { withDeleted?: boolean } = {},
+  ): Promise<number> {
+    const { withDeleted, ...mongoOptions } = options;
     const result = await this.collection.updateMany(
-      this.applyFilter(filter, true),
+      this.applyFilter(filter, withDeleted),
       this.prepareForUpdate(update),
-      options,
+      mongoOptions,
     );
     await this.emitWrite({
       operation: 'updateMany',
@@ -1538,6 +1549,14 @@ export class MongoRepository<T extends object> extends OrmRepository<
   }
 
   private buildIdFilter(id: string | ObjectId): Filter<T> {
+    // Ids often come straight from request bodies or params. Anything other
+    // than a string or ObjectId (e.g. `{ "$ne": null }`) would become a query
+    // operator and match an arbitrary document.
+    if (!(id instanceof ObjectId) && (typeof id !== 'string' || id.length === 0)) {
+      throw ApplicationException.badRequest(
+        `Invalid ${this.entityName} identifier: expected a non-empty string or ObjectId`,
+      );
+    }
     const normalized = this.normalizeIdValue(id);
 
     const candidates: Array<Filter<T & BaseDocument>> = [

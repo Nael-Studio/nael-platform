@@ -2,9 +2,10 @@ import type { ApplicationOptions, ClassType, Token, ApplicationContext } from '@
 import { Application } from '@nl-framework/core';
 import { Logger, LoggerFactory } from '@nl-framework/logger';
 import { ApolloServer, HeaderMap } from '@apollo/server';
+import { buildQueryLimitRules } from './security/validation-rules';
 import type { HTTPGraphQLRequest } from '@apollo/server';
 import { ApolloGateway, IntrospectAndCompose } from '@apollo/gateway';
-import { parse, Kind, type OperationDefinitionNode } from 'graphql';
+import { parse, Kind, type OperationDefinitionNode, type ValidationRule } from 'graphql';
 
 /**
  * Detect whether the requested operation is a subscription. Apollo Federation
@@ -52,6 +53,14 @@ export interface FederationGatewayServerOptions {
   port?: number;
   path?: string;
   subgraphs?: FederationSubgraphDefinition[];
+  /** Allow introspection. Defaults to `process.env.NODE_ENV !== 'production'`. */
+  introspection?: boolean;
+  /** Max selection depth per operation. Defaults to 15; `false` disables. */
+  maxDepth?: number | false;
+  /** Max aliased fields per document. Defaults to 30; `false` disables. */
+  maxAliases?: number | false;
+  /** Extra validation rules. */
+  validationRules?: ValidationRule[];
 }
 
 export interface FederationGatewayApplicationOptions
@@ -191,8 +200,16 @@ export class FederationGatewayApplication {
       }),
     });
 
+    const introspection = this.options.introspection ?? process.env.NODE_ENV !== 'production';
     this.apolloServer = new ApolloServer({
       gateway: this.gateway,
+      introspection,
+      validationRules: buildQueryLimitRules({
+        introspection,
+        maxDepth: this.options.maxDepth,
+        maxAliases: this.options.maxAliases,
+        validationRules: this.options.validationRules,
+      }),
     });
 
     await this.apolloServer.start();

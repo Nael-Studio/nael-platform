@@ -49,6 +49,12 @@ export {
 } from './subscriptions/pubsub';
 export { RedisPubSub, type RedisPubSubOptions } from './subscriptions/redis-pubsub';
 export {
+  createDepthLimitRule,
+  createAliasLimitRule,
+  DEFAULT_MAX_QUERY_DEPTH,
+  DEFAULT_MAX_QUERY_ALIASES,
+} from './security/validation-rules';
+export {
   createGraphqlWsHandlers,
   isWebSocketOriginAllowed,
   GRAPHQL_WS_FORBIDDEN_ORIGIN_CODE,

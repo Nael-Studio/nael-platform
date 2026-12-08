@@ -7,6 +7,8 @@ import {
   createRequestContextData,
 } from '@nl-framework/core';
 import { Logger, LoggerFactory } from '@nl-framework/logger';
+import { resolveBodyLimits } from './router/body-reader';
+import { setClientAddress } from './client-address';
 import { Router } from './router/router';
 import type { MiddlewareHandler, HttpMethod, RequestContext } from './interfaces/http';
 import type { HttpVersioningOptions } from './versioning/options';
@@ -38,6 +40,16 @@ export interface HttpServerOptions {
   security?: boolean | SecurityOptions;
   /** Serve static files from one or more mounts before routing. */
   serveStatic?: ServeStaticOptions | ServeStaticOptions[];
+  /**
+   * Max bytes for JSON, urlencoded, text and raw request bodies. Larger bodies
+   * get `413`. Defaults to 1 MiB.
+   */
+  bodyLimit?: number;
+  /**
+   * Max bytes for a `multipart/form-data` body, all files together. Larger
+   * bodies get `413`. Defaults to 10 MiB.
+   */
+  multipartBodyLimit?: number;
 }
 
 export interface HttpApplicationOptions extends ApplicationOptions, HttpServerOptions { }
@@ -84,7 +96,12 @@ export class HttpApplication {
     this.staticServers = staticMounts.map((mount) => createStaticFileServer(mount));
     const baseLogger = this.context.getLogger().child('HttpApplication');
     this.logger = baseLogger;
-    this.router = new Router({ versioning: options.versioning, logger: this.logger });
+    this.router = new Router({
+      versioning: options.versioning,
+      logger: this.logger,
+      bodyLimit: options.bodyLimit,
+      multipartBodyLimit: options.multipartBodyLimit,
+    });
 
     void this.context
       .get<LoggerFactory>(LoggerFactory)
@@ -194,8 +211,15 @@ export class HttpApplication {
    * resulting `Response`, without binding a port. This is what `Bun.serve`'s
    * `fetch` handler calls, and it lets tests (and serverless adapters) drive the
    * application directly. Route registrars are awaited on first use.
+   *
+   * `options.clientAddress` records the peer's socket address (see
+   * `getClientAddress`); `listen()` supplies it from Bun, and adapters that
+   * call `handle()` directly can pass their own.
    */
-  async handle(request: Request): Promise<Response> {
+  async handle(request: Request, options: { clientAddress?: string } = {}): Promise<Response> {
+    if (options.clientAddress) {
+      setClientAddress(request, options.clientAddress);
+    }
     await this.routeRegistrarPromise;
 
     // Short-circuit CORS preflight before any routing/DI work.
@@ -256,10 +280,15 @@ export class HttpApplication {
     const listenPort = port ?? this.options.port ?? 3000;
     const hostname = this.options.host ?? '0.0.0.0';
 
+    const limits = resolveBodyLimits(this.options);
     this.server = Bun.serve({
       port: listenPort,
       hostname,
-      fetch: (request) => this.handle(request),
+      // Bun refuses anything over this before the handler runs; the router then
+      // applies the per-content-type limit.
+      maxRequestBodySize: Math.max(limits.body, limits.multipart),
+      fetch: (request, server) =>
+        this.handle(request, { clientAddress: server.requestIP(request)?.address }),
     });
 
     const actualHost = this.server.hostname ?? hostname;

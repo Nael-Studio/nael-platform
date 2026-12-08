@@ -1,6 +1,6 @@
 import type { WebSocketHandler, ServerWebSocket } from 'bun';
-import type { ExecutionArgs, GraphQLSchema } from 'graphql';
-import { execute, subscribe } from 'graphql';
+import type { ExecutionArgs, GraphQLSchema, ValidationRule } from 'graphql';
+import { execute, subscribe, validate } from 'graphql';
 import { makeServer, type ServerOptions, GRAPHQL_TRANSPORT_WS_PROTOCOL } from 'graphql-ws';
 
 /** Per-connection state carried on Bun's `ServerWebSocket.data`. */
@@ -69,6 +69,12 @@ export interface GraphqlWsHandlersOptions {
    */
   allowedOrigins?: GraphqlWsAllowedOrigins;
   /**
+   * Complete validation rule set for operations on this socket. Defaults to
+   * GraphQL's specified rules. The application passes the same depth, alias
+   * and introspection rules it gives Apollo over HTTP.
+   */
+  validationRules?: readonly ValidationRule[];
+  /**
    * Runs on `connection_init`. Return `false` to reject, or an object merged into
    * the connection context (surface Better Auth session lookup here for auth).
    */
@@ -100,6 +106,11 @@ export const createGraphqlWsHandlers = (
 
   const serverOptions: ServerOptions<Record<string, unknown>, { request: Request }> = {
     schema: options.schema,
+    ...(options.validationRules
+      ? {
+          validate: (schema, document) => validate(schema, document, options.validationRules),
+        }
+      : {}),
     execute: (args: ExecutionArgs) => execute(args),
     subscribe: (args: ExecutionArgs) => subscribe(args),
     onConnect: async (ctx) => {

@@ -200,5 +200,7 @@ export {
 export {
   ThrottleGuard,
   createThrottleGuard,
+  createDefaultThrottleKeyResolver,
   type ThrottleGuardOptions,
 } from './throttle/throttle.guard';
+export { getClientAddress, setClientAddress } from './client-address';
