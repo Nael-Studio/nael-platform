@@ -1,6 +1,6 @@
 {
   "name": "@nl-framework/config",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Configuration module for nl-framework with DI integration and YAML loading utilities.",
   "type": "module",
   "main": "dist/index.js",
@@ -25,7 +25,7 @@
     "dependency-injection"
   ],
   "peerDependencies": {
-    "@nl-framework/core": "^0.8.0"
+    "@nl-framework/core": "^0.8.1"
   },
   "repository": {
     "type": "git",

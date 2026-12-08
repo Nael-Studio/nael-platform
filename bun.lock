@@ -138,7 +138,7 @@
     },
     "packages/audit": {
       "name": "@nl-framework/audit",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/auth": "^0.7.0",
         "@nl-framework/core": "^0.7.0",
@@ -150,7 +150,7 @@
     },
     "packages/auth": {
       "name": "@nl-framework/auth",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "better-auth": "^1.7.30",
       },
@@ -164,21 +164,21 @@
     },
     "packages/cli": {
       "name": "@nl-framework/cli",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "bin": {
         "nl": "./dist/bin.js",
       },
     },
     "packages/config": {
       "name": "@nl-framework/config",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/core": "^0.7.0",
       },
     },
     "packages/core": {
       "name": "@nl-framework/core",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@nl-framework/logger": "^0.8.0",
         "class-transformer": "^0.5.1",
@@ -190,7 +190,7 @@
     },
     "packages/devtools": {
       "name": "@nl-framework/devtools",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/core": "^0.8.0",
         "@nl-framework/graphql": "^0.8.0",
@@ -207,7 +207,7 @@
     },
     "packages/feature-flags": {
       "name": "@nl-framework/feature-flags",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/auth": "^0.7.0",
         "@nl-framework/core": "^0.7.0",
@@ -219,7 +219,7 @@
     },
     "packages/graphql": {
       "name": "@nl-framework/graphql",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@apollo/gateway": "^2.14.2",
         "@apollo/server": "^5.5.1",
@@ -235,7 +235,7 @@
     },
     "packages/health": {
       "name": "@nl-framework/health",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/core": "^0.7.0",
         "@nl-framework/http": "^0.7.0",
@@ -243,7 +243,7 @@
     },
     "packages/http": {
       "name": "@nl-framework/http",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@nl-framework/core": "^0.8.0",
         "@nl-framework/logger": "^0.8.0",
@@ -254,7 +254,7 @@
     },
     "packages/logger": {
       "name": "@nl-framework/logger",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "colorette": "^2.0.20",
       },
@@ -264,7 +264,7 @@
     },
     "packages/mcp-server": {
       "name": "@nl-framework/mcp-server",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "bin": {
         "@nl-framework/mcp-server": "dist/index.js",
       },
@@ -286,7 +286,7 @@
     },
     "packages/microservices": {
       "name": "@nl-framework/microservices",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@nl-framework/core": "^0.7.0",
         "@nl-framework/http": "^0.7.0",
@@ -299,7 +299,7 @@
     },
     "packages/openapi": {
       "name": "@nl-framework/openapi",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/core": "^0.7.0",
         "@nl-framework/http": "^0.7.0",
@@ -309,7 +309,7 @@
     },
     "packages/orm": {
       "name": "@nl-framework/orm",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "class-transformer": "^0.5.1",
         "mongodb": "^6.9.0",
@@ -321,7 +321,7 @@
     },
     "packages/platform": {
       "name": "@nl-framework/platform",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@nl-framework/config": "^0.7.0",
         "@nl-framework/core": "^0.7.0",
@@ -332,7 +332,7 @@
     },
     "packages/rbac": {
       "name": "@nl-framework/rbac",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "peerDependencies": {
         "@nl-framework/auth": "^0.7.0",
         "@nl-framework/core": "^0.7.0",
@@ -347,7 +347,7 @@
     },
     "packages/scheduler": {
       "name": "@nl-framework/scheduler",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@nl-framework/core": "^0.7.0",
         "@nl-framework/logger": "^0.7.0",
@@ -357,7 +357,7 @@
     },
     "packages/storage": {
       "name": "@nl-framework/storage",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.626.0",
         "@aws-sdk/s3-request-presigner": "^3.626.0",
@@ -370,7 +370,7 @@
     },
     "packages/temporal": {
       "name": "@nl-framework/temporal",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "devDependencies": {
         "@temporalio/client": "^1.23.0",
         "@temporalio/common": "^1.23.0",
@@ -389,7 +389,7 @@
     },
     "packages/testing": {
       "name": "@nl-framework/testing",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "devDependencies": {
         "@types/node": "^24.5.2",
       },
