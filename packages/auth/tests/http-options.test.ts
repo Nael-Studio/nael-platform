@@ -131,6 +131,16 @@ describe('normalizeBetterAuthHttpOptions allowOrigin', () => {
     expect(normalized.cors.allowOrigin(createContext())).toBeNull();
   });
 
+  it('normalizes a slash-heavy Origin in linear time', () => {
+    const normalized = normalizeBetterAuthHttpOptions({
+      cors: { allowOrigin: ['https://app.example.com'] },
+    });
+    const hostile = `https://a${'/'.repeat(50_000)}x`;
+    const started = performance.now();
+    expect(normalized.cors.allowOrigin(createContext({ origin: hostile }))).toBeNull();
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it('treats a falsy function result as not allowed instead of "*"', () => {
     const normalized = normalizeBetterAuthHttpOptions({
       cors: { allowOrigin: () => undefined },

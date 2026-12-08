@@ -111,7 +111,19 @@ const normalizeValue = (
   return () => fallback;
 };
 
-const normalizeOriginEntry = (value: string): string => value.trim().replace(/\/+$/, '').toLowerCase();
+/**
+ * Trim, drop trailing slashes and lowercase. Strips slashes with a loop rather
+ * than `/\/+$/`, which backtracks quadratically on an `Origin` header holding
+ * many slashes that are not at the end.
+ */
+const normalizeOriginEntry = (value: string): string => {
+  const trimmed = value.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47 /* '/' */) {
+    end -= 1;
+  }
+  return trimmed.slice(0, end).toLowerCase();
+};
 
 /**
  * Builds the origin resolver. Unlike the other CORS values this never falls
