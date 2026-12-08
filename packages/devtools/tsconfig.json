@@ -12,6 +12,7 @@
     { "path": "../http" },
     { "path": "../orm" },
     { "path": "../graphql" },
-    { "path": "../scheduler" }
+    { "path": "../scheduler" },
+    { "path": "../temporal" }
   ]
 }

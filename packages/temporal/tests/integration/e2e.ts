@@ -8,7 +8,13 @@
 import 'reflect-metadata';
 import { Injectable, Module } from '@nl-framework/core';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
-import { Activities, ScheduleManager, TemporalClient, type ScheduleDefinition } from '../../src';
+import {
+  Activities,
+  ScheduleManager,
+  TemporalClient,
+  inProcessWorkerReports,
+  type ScheduleDefinition,
+} from '../../src';
 
 const cliPath = process.argv[2];
 if (!cliPath) throw new Error('usage: e2e.ts <temporal-cli-path>');
@@ -86,10 +92,28 @@ try {
       activities: { add: async (a: number, b: number) => a + b },
       shutdownSignals: false,
       logger: { info: () => undefined },
+      telemetry: { sink: inProcessWorkerReports, intervalMs: 500 },
     });
     const running = worker.run();
     out.greeting = await first.handle.result();
     out.sum = await temporal.execute('addWorkflow', { workflowId: 'e2e-add', taskQueue: 'e2e', args: [2, 3] });
+
+    // Telemetry join key: the identity in the worker's report must be one the
+    // server lists as a poller of the queue (what the devtools panel merges on).
+    const [report] = await inProcessWorkerReports.list();
+    const service = (await temporal.getClient()).workflowService;
+    const pollerIdentities = new Set<string>();
+    for (const taskQueueType of [1, 2]) {
+      const described = await service.describeTaskQueue({
+        namespace: env.namespace ?? 'default',
+        taskQueue: { name: 'e2e', kind: 1 },
+        taskQueueType,
+        reportStats: true,
+      });
+      for (const poller of described.pollers ?? []) if (poller.identity) pollerIdentities.add(poller.identity);
+      out.statsReported = described.stats != null;
+    }
+    out.telemetryJoin = report !== undefined && pollerIdentities.has(report.identity);
     worker.shutdown();
     await running;
   }

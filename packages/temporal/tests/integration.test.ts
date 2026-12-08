@@ -40,6 +40,8 @@ describe.skipIf(!cli)('Temporal integration (ephemeral dev server)', () => {
       if (result.workerSupported) {
         expect(result.greeting).toBe('Hello, Ada');
         expect(result.sum).toBe(5);
+        expect(result.telemetryJoin).toBe(true);
+        expect(result.statsReported).toBe(true);
       }
     },
     120_000,

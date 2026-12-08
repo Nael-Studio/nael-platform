@@ -15,6 +15,7 @@ import {
   routesPanel,
   schedulerPanel,
 } from './introspection';
+import { temporalPanel } from './temporal/panel';
 import type { DevtoolsPanel } from './types';
 
 /** Built-in panels by id. Mount order (and tab order) follows `DEVTOOLS_PANEL_IDS`. */
@@ -29,6 +30,7 @@ export const BUILT_IN_PANELS: Partial<Record<DevtoolsPanelId, DevtoolsPanel>> = 
   routes: routesPanel,
   cache: cachePanel,
   scheduler: schedulerPanel,
+  temporal: temporalPanel,
   boot: bootPanel,
   config: configPanel,
 };
