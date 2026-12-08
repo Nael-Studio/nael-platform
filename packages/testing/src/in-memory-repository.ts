@@ -178,8 +178,20 @@ const getPath = (doc: unknown, path: string): unknown => {
   return current;
 };
 
-const setPath = (doc: StoredDocument, path: string, value: unknown): void => {
+/** Path segments that would reach an object's prototype instead of a field. */
+const UNSAFE_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const safeSegments = (path: string): string[] => {
   const segments = path.split('.');
+  const unsafe = segments.find((segment) => UNSAFE_SEGMENTS.has(segment));
+  if (unsafe !== undefined) {
+    throw new Error(`InMemoryRepository: refusing to write the field path "${path}" (segment "${unsafe}")`);
+  }
+  return segments;
+};
+
+const setPath = (doc: StoredDocument, path: string, value: unknown): void => {
+  const segments = safeSegments(path);
   const last = segments.pop()!;
   let target: Record<string, unknown> = doc;
   for (const segment of segments) {
@@ -193,7 +205,7 @@ const setPath = (doc: StoredDocument, path: string, value: unknown): void => {
 };
 
 const unsetPath = (doc: StoredDocument, path: string): void => {
-  const segments = path.split('.');
+  const segments = safeSegments(path);
   const last = segments.pop()!;
   let target: unknown = doc;
   for (const segment of segments) {
