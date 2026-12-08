@@ -49,6 +49,9 @@ interface FakeServer {
     Array<{ identity: string; lastAccessTime?: unknown; ratePerSecond?: number }>
   >;
   fail?: Error;
+  /** Pre-1.27 server: legacy mode returns no stats, enhanced mode does. */
+  legacyNoStats?: boolean;
+  counts?: Record<string, number>;
 }
 
 const fakeTemporal = (server: FakeServer) => {
@@ -58,19 +61,31 @@ const fakeTemporal = (server: FakeServer) => {
         server.calls.push(request);
         if (server.fail) throw server.fail;
         const name = (request.taskQueue as { name: string }).name;
+        const statsFor = (type: string) => ({
+          approximateBacklogCount: { toString: () => (type === 'activity' ? '214' : '3') },
+          approximateBacklogAge: { seconds: '2', nanos: 400_000_000 },
+          tasksAddRate: 5,
+          tasksDispatchRate: 4.5,
+        });
+        if (request.apiMode === 1) {
+          return {
+            versionsInfo: {
+              '': { typesInfo: { '1': { stats: statsFor('workflow') }, '2': { stats: statsFor('activity') } } },
+            },
+          };
+        }
         const type = request.taskQueueType === 1 ? 'workflow' : 'activity';
         return {
           pollers: server.pollers[`${name}:${type}`] ?? [],
-          stats: {
-            approximateBacklogCount: { toString: () => (type === 'activity' ? '214' : '3') },
-            approximateBacklogAge: { seconds: '2', nanos: 400_000_000 },
-            tasksAddRate: 5,
-            tasksDispatchRate: 4.5,
-          },
+          stats: server.legacyNoStats ? null : statsFor(type),
         };
       },
     },
     workflow: {
+      count: async (query?: string) => {
+        if (!server.counts) throw new Error('count not supported');
+        return { count: server.counts[query ?? ''] ?? 0 };
+      },
       list: ({ query }) => {
         server.queries.push(query);
         return (async function* () {
@@ -223,6 +238,43 @@ describe('TemporalSwarmMonitor', () => {
     });
   });
 
+  it('falls back to enhanced-mode stats on servers that omit legacy stats (pre-1.27)', async () => {
+    const server = newServer();
+    server.legacyNoStats = true;
+    const monitor = new TemporalSwarmMonitor({
+      client: fakeTemporal(server),
+      options: options(),
+      now: () => NOW,
+    });
+    const snap = await monitor.snapshot();
+    const orders = snap.queues.find((q) => q.name === 'orders')!;
+    expect(orders.workflow.backlog).toBe(3);
+    expect(orders.activity).toMatchObject({ backlog: 214, backlogAgeMs: 2400, dispatchRate: 4.5 });
+    const enhanced = server.calls.filter((c) => c.apiMode === 1);
+    expect(enhanced.length).toBeGreaterThan(0);
+    expect(enhanced[0]).toMatchObject({ versions: { unversioned: true }, taskQueueTypes: [1, 2], reportStats: true });
+  });
+
+  it('counts running and recently failed workflows when the SDK supports count()', async () => {
+    const server = newServer();
+    server.counts = { 'ExecutionStatus="Running"': 7 };
+    const monitor = new TemporalSwarmMonitor({
+      client: fakeTemporal(server),
+      options: options(),
+      now: () => NOW,
+    });
+    expect((await monitor.snapshot()).workflowCounts).toEqual({ running: 7, failedLastHour: 0 });
+  });
+
+  it('omits workflow counts when count() fails', async () => {
+    const monitor = new TemporalSwarmMonitor({
+      client: fakeTemporal(newServer()),
+      options: options(),
+      now: () => NOW,
+    });
+    expect((await monitor.snapshot()).workflowCounts).toBeUndefined();
+  });
+
   it('reports a server error as disconnected instead of throwing', async () => {
     const server = newServer();
     server.fail = new Error('14 UNAVAILABLE: connection refused');
@@ -317,7 +369,7 @@ describe('TemporalSwarmMonitor', () => {
       status: 'RUNNING',
       type: 'processOrder',
     });
-    expect(server.queries).toEqual(['TaskQueue="orders" ORDER BY StartTime DESC']);
+    expect(server.queries).toEqual(['TaskQueue="orders"']);
   });
 
   it('runs the polling loop only while subscribed', async () => {

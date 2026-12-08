@@ -1,7 +1,7 @@
 import { getCacheStores } from '@nl-framework/core';
 import type { HttpRouteRegistrationApi, RequestContext } from '@nl-framework/http';
 import type { DevtoolsBus, RequestListFilter } from '../instrumentation/bus';
-import type { RequestKind, RequestRecord } from '../instrumentation/events';
+import type { OrmQueryEvent, RequestKind, RequestRecord } from '../instrumentation/events';
 import { analyzeCache, analyzeQueries, detectNPlusOne } from '../instrumentation/analysis';
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
@@ -32,7 +32,22 @@ export const mountRequestRoutes = (
     if (kind && REQUEST_KINDS.has(kind)) filter.kind = kind;
     const status = query.get('status') as RequestRecord['status'] | null;
     if (status && REQUEST_STATUSES.has(status)) filter.status = status;
-    return jsonResponse({ requests: bus.listRequests(filter) });
+    // Per-request query counts and N+1 flags for the list, from one pass over the query buffer.
+    const byRequest = new Map<string, OrmQueryEvent[]>();
+    for (const query of bus.listQueries()) {
+      if (!query.requestId) continue;
+      const list = byRequest.get(query.requestId);
+      if (list) list.push(query);
+      else byRequest.set(query.requestId, [query]);
+    }
+    const requests = bus.listRequests(filter).map((record) => {
+      const queries = byRequest.get(record.requestId) ?? [];
+      const nPlusOne = queries.length
+        ? detectNPlusOne({ ...record, queries, steps: [], logs: [], exceptions: [], cache: [] })
+        : [];
+      return { ...record, queryCount: queries.length, nPlusOne: nPlusOne.length };
+    });
+    return jsonResponse({ requests });
   });
 
   api.registerRoute('GET', `${basePath}/api/requests/:id`, (ctx: RequestContext) => {

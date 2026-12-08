@@ -1,13 +1,22 @@
 import { registerHttpRouteRegistrar, type HttpRouteRegistrationApi } from '@nl-framework/http';
 import { DEVTOOLS_OPTIONS } from '../constants';
 import type { NormalizedDevtoolsOptions } from '../interfaces/options';
-import { DEVTOOLS_PANEL_IDS, applyProductionLimits, evaluateGuard } from '../options';
+import {
+  DEVTOOLS_PANEL_IDS,
+  PROFILE_DEFAULTS,
+  SENSITIVE_PANELS,
+  applyProductionLimits,
+  evaluateGuard,
+  isProductionEnvironment,
+} from '../options';
+import { DEVTOOLS_VERSION } from '../metrics/runtime';
 import { createInstrumentationSseResponse, getDevtoolsBus } from '../instrumentation';
 import type { DevtoolsEventType } from '../instrumentation/bus';
 import { BUILT_IN_PANELS, type DevtoolsPanel, type MountedPanelInfo } from '../panels';
 import { jsonResponse } from '../panels/types';
 import { renderDashboardHtml } from './dashboard-html';
 import { withDevtoolsAccess, withReadOnly } from './access';
+import { setDevtoolsBasePath } from '../self-traffic';
 
 let registered = false;
 
@@ -48,6 +57,7 @@ const mountRoutes = async (rawApi: HttpRouteRegistrationApi): Promise<void> => {
   // Read-only drops state-changing routes before they are registered.
   const api = withReadOnly(accessApi, options.readOnly);
   const { basePath } = options;
+  setDevtoolsBasePath(basePath);
   const bus = getDevtoolsBus();
   bus.configure(options.bufferSizes);
 
@@ -86,12 +96,25 @@ const mountRoutes = async (rawApi: HttpRouteRegistrationApi): Promise<void> => {
     readOnly: options.readOnly,
     sampleRate: options.sampleRate,
     panels: mounted,
+    // For the dashboard shell and the "Module & environments" screen.
+    title: options.title,
+    version: DEVTOOLS_VERSION,
+    production: isProductionEnvironment(),
+    allowRemote: options.allowRemote,
+    allowInProduction: options.allowInProduction,
+    allowSensitiveInProduction: options.allowSensitiveInProduction,
+    catalog: DEVTOOLS_PANEL_IDS.map((id) => resolvePanel(id))
+      .filter((panel): panel is DevtoolsPanel => !!panel)
+      .map((panel) => ({ id: panel.id, title: panel.title, risk: panel.risk })),
+    profiles: PROFILE_DEFAULTS,
+    sensitivePanels: SENSITIVE_PANELS,
+    staleAfterMs: options.temporal.staleAfterMs,
   };
   api.registerRoute(
     'GET',
     basePath,
     () =>
-      new Response(renderDashboardHtml({ basePath, title: options.title }), {
+      new Response(renderDashboardHtml({ basePath, title: options.title, version: DEVTOOLS_VERSION }), {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
       }),
   );

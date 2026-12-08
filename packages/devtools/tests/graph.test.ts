@@ -77,19 +77,18 @@ describe('buildSystemGraph', () => {
 });
 
 describe('graph dashboard UX', () => {
-  it('renders the toolbar, zoom/pan, focus, and hull machinery', async () => {
+  it('renders the toolbar, layered layout and kind colouring', async () => {
     const { renderDashboardHtml } = await import('../src/http/dashboard-html');
     const html = renderDashboardHtml({ basePath: '/__nael', title: 'x' });
     const script = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/i.exec(html)![1];
     // the inline graph script is syntactically valid
     expect(() => new Function(script)).not.toThrow();
     for (const feature of [
-      'hide framework internals',
-      'group by module',
+      'Hide framework internals',
+      'Group by module',
       'function isInternal',
-      'function drawHulls',
-      'toggleFocus',
-      'cursor-anchored',
+      'function renderGraphPage',
+      'function gkind',
     ]) {
       expect(script).toContain(feature);
     }

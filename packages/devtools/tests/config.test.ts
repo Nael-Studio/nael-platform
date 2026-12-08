@@ -116,8 +116,8 @@ describe('buildConfigTree', () => {
 
   it('renders a Config tab into the dashboard shell', () => {
     const html = renderDashboardHtml({ basePath: '/__nael', title: 'Nael DevTools' });
-    expect(html).toContain('data-tab="config"');
-    expect(html).toContain('id="tab-config"');
+    expect(html).toContain("{id:'config'");
+    expect(html).toContain("getElementById('tab-config')");
     expect(html).toContain('/api/config');
   });
 });

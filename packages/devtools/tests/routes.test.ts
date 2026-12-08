@@ -112,8 +112,8 @@ describe('buildRouteCatalog', () => {
 
   it('renders a Routes tab into the dashboard shell', () => {
     const html = renderDashboardHtml({ basePath: '/__nael', title: 'Nael DevTools' });
-    expect(html).toContain('data-tab="routes"');
-    expect(html).toContain('id="tab-routes"');
+    expect(html).toContain("{id:'routes'");
+    expect(html).toContain("getElementById('tab-routes')");
     expect(html).toContain('/api/routes');
   });
 });
