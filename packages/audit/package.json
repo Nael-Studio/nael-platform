@@ -1,6 +1,6 @@
 {
   "name": "@nl-framework/audit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Audit / activity log for nl-framework: automatic capture of GraphQL mutations and HTTP writes, actor resolution through @nl-framework/auth, payload redaction, pluggable stores (MongoDB with TTL retention, in-memory) and a query API.",
   "type": "module",
   "main": "dist/index.js",
@@ -32,12 +32,12 @@
     "nl-framework"
   ],
   "peerDependencies": {
-    "@nl-framework/core": "^0.7.0",
-    "@nl-framework/logger": "^0.7.0",
-    "@nl-framework/http": "^0.7.0",
-    "@nl-framework/graphql": "^0.7.0",
-    "@nl-framework/auth": "^0.7.0",
-    "@nl-framework/orm": "^0.7.0"
+    "@nl-framework/core": "^0.8.0",
+    "@nl-framework/logger": "^0.8.0",
+    "@nl-framework/http": "^0.8.0",
+    "@nl-framework/graphql": "^0.8.0",
+    "@nl-framework/auth": "^0.8.0",
+    "@nl-framework/orm": "^0.8.0"
   },
   "repository": {
     "type": "git",

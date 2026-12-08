@@ -1,6 +1,6 @@
 {
   "name": "@nl-framework/temporal",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "First-class Temporal (temporal.io) support for nl-framework: a shared lazily-connected TemporalClient module, idempotent workflow starts, schedule upserts, DI-powered activities and a worker bootstrap.",
   "type": "module",
   "main": "dist/index.js",
@@ -37,7 +37,7 @@
     "nl-framework"
   ],
   "peerDependencies": {
-    "@nl-framework/core": "^0.7.0",
+    "@nl-framework/core": "^0.8.0",
     "@temporalio/client": "^1.11.0",
     "@temporalio/worker": "^1.11.0"
   },
