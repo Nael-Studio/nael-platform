@@ -179,15 +179,25 @@ const getPath = (doc: unknown, path: string): unknown => {
 };
 
 /** Path segments that would reach an object's prototype instead of a field. */
-const UNSAFE_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+const isUnsafeSegment = (segment: string): boolean =>
+  segment === '__proto__' || segment === 'constructor' || segment === 'prototype';
 
 const safeSegments = (path: string): string[] => {
   const segments = path.split('.');
-  const unsafe = segments.find((segment) => UNSAFE_SEGMENTS.has(segment));
+  const unsafe = segments.find(isUnsafeSegment);
   if (unsafe !== undefined) {
     throw new Error(`InMemoryRepository: refusing to write the field path "${path}" (segment "${unsafe}")`);
   }
   return segments;
+};
+
+/**
+ * Writes an own data property. `defineProperty` never invokes the `__proto__`
+ * setter, so even a key that slipped past {@link safeSegments} cannot reach
+ * `Object.prototype`.
+ */
+const writeOwn = (target: Record<string, unknown>, key: string, value: unknown): void => {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
 };
 
 const setPath = (doc: StoredDocument, path: string, value: unknown): void => {
@@ -195,13 +205,13 @@ const setPath = (doc: StoredDocument, path: string, value: unknown): void => {
   const last = segments.pop()!;
   let target: Record<string, unknown> = doc;
   for (const segment of segments) {
-    const next = target[segment];
+    const next = Object.hasOwn(target, segment) ? target[segment] : undefined;
     if (next === null || typeof next !== 'object') {
-      target[segment] = {};
+      writeOwn(target, segment, {});
     }
     target = target[segment] as Record<string, unknown>;
   }
-  target[last] = value;
+  writeOwn(target, last, value);
 };
 
 const unsetPath = (doc: StoredDocument, path: string): void => {
