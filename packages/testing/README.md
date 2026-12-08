@@ -127,12 +127,98 @@ const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
   .compile();
 ```
 
+Beyond the contract it also mirrors `paginate` (keyset, `_id` tiebreaker,
+`{ items, nextCursor, hasMore }`), `bulkUpsert` (matches on **all** key fields,
+returns `{ matchedCount, modifiedCount, upsertedCount }`), `findCursor`, and the
+real return shapes: `updateMany` / `softDelete` / `deleteMany` / `deleteHard`
+return counts, `updateOne` the updated document or `null`. Like the real
+repository, `updateMany` skips soft-deleted documents unless `withDeleted`, and
+updates take a partial entity (dotted keys set nested fields, `undefined` unsets);
+a Mongo update document (`{ $set: … }`) is rejected.
+
+Mongo semantics the matcher and sort follow:
+
+- Scalar conditions match array fields when any element matches (`{ tags: 'red' }`),
+  dotted paths fan out across arrays of subdocuments (`'links.name'`), numeric
+  segments index arrays (`'tags.0'`).
+- Bare `RegExp` conditions, `$regex` with `$options`, `$not: /re/`, RegExps in `$in`.
+- `ObjectId`s compare by value (an `ObjectId` never equals its hex string, as in Mongo);
+  `$gt…$lte` only compare values of the same type.
+- Sorts use BSON cross-type order: missing/`null` < numbers < strings < objects <
+  arrays < `ObjectId` < booleans < dates — so documents lacking the sort field come
+  first when ascending.
+- Reads return deep copies that keep prototypes (`ObjectId`, `Date`, class instances),
+  so an earlier read never observes a later write.
+
+`aggregate` / `aggregateCursor` do not run pipelines; script them:
+
+```ts
+const repo = new InMemoryRepository(Order, {
+  onAggregate: (pipeline) => (JSON.stringify(pipeline).includes('$group') ? [{ _id: 'paid', total: 3 }] : []),
+});
+repo.onAggregate = () => [{ total: 1 }]; // or reassign per test
+repo.aggregateCalls; // every pipeline received
+```
+
+An unscripted `aggregate` throws instead of silently returning `[]`.
+
 Extra test conveniences: `repo.snapshot()` (isolated clones of all docs),
-`repo.size`, and `repo.clear()`. The fake does not emit write-notifier events.
+`repo.size`, and `repo.clear()`. The fake does not emit write-notifier events, run
+lifecycle hooks, `populate`, or implement `watch` / `bulkWrite`.
 
 > `@nl-framework/orm` is an optional peer. `InMemoryRepository`'s constructor has
 > no ORM runtime dependency; only `createInMemoryRepository` (which reads
 > `@Document` metadata) lazily imports the ORM.
+
+## Faking `fetch`
+
+`createFakeFetch(routes)` builds a routing stand-in for `fetch`, for services that
+call other HTTP APIs. Routes match in declaration order on `method` (string or list)
+and `url` (substring, `RegExp`, or predicate), optionally narrowed by `match(request)`.
+**Unmatched calls throw** (listing the known routes) instead of returning a default
+200, so a test can never pass against a call it did not describe. Every call is
+recorded with a parsed JSON body.
+
+```ts
+import { afterEach, beforeEach, expect, it } from 'bun:test';
+import { installFakeFetch, restoreFetch, withInstantTimers, type InstalledFakeFetch } from '@nl-framework/testing';
+
+let fake: InstalledFakeFetch;
+beforeEach(() => {
+  fake = installFakeFetch([
+    { method: 'POST', url: '/oauth/token', respond: { json: { access_token: 't' } } },
+    { url: /\/projects\/\d+$/, respond: (req) => ({ json: { id: req.url.split('/').pop() } }) },
+    { url: '/operations/1', respond: { json: { status: 'queued' } }, times: 2 },
+    { url: '/operations/1', respond: { json: { status: 'done' } } },
+    { url: '/flaky', throws: new TypeError('fetch failed'), once: true },
+  ]);
+});
+afterEach(() => restoreFetch());
+
+it('sends the token', async () => {
+  await withInstantTimers(() => service.createProject('Payments')); // polling loops finish instantly
+  const call = fake.matching('/projects', 'POST')[0]!;
+  expect(call.header('authorization')).toBe('Bearer t');
+  expect(call.body).toEqual({ name: 'Payments' });
+  expect(fake.unusedRoutes()).toEqual([]);
+});
+```
+
+- Responses: `{ status?, statusText?, json?, text?, headers? }` (default `200` with
+  `{}`), a `Response` (cloned per call), or a (possibly async) function of the request.
+  `throws` rejects instead; `once` / `times: n` serve a route n times then fall through.
+- Recorded `FakeFetchRequest`: `method` (upper-cased), `url`, `headers`, case-insensitive
+  `header(name)`, `body` (parsed JSON or raw text) and `rawBody`. `Request` inputs and
+  `URLSearchParams` / `Blob` / `FormData` bodies are read too.
+- `fake.matching(url, method?)`, `fake.lastCall()`, `fake.route()` / `fake.prepend()`,
+  `fake.unusedRoutes()`, `fake.clearCalls()`.
+- `installFakeFetch` swaps `globalThis.fetch`; `restore()` / `restoreFetch()` always
+  reinstate the fetch from before the *first* active fake, so installing twice in one
+  test cannot leak a fake into later test files (Bun shares one global). Prefer
+  `withFakeFetch(routes, async (fake) => { … })` for a self-restoring scope, or pass
+  `createFakeFetch(...).fetch` to code that accepts an injected `fetch`.
+- `withInstantTimers(fn)` makes `setTimeout` fire on the next microtask while `fn`
+  runs, for retry / polling loops.
 
 ## License
 

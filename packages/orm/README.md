@@ -130,6 +130,43 @@ export class User {
   before validation. **Bulk paths (`updateMany`, `updateOne`, `bulkWrite`,
   `bulkUpsert`) do not run per-entity hooks.**
 
+### Index synchronisation
+
+Declared indexes (`@Index`, `@Document({ indexes })`, `@Prop({ index | unique })`) are
+created by `connection.ensureIndexes()` or automatically via the driver's `autoIndex`
+option — right after connecting, and for `forFeature` entities when their repository is
+created.
+
+```ts
+createMongoDriver({ uri, autoIndex: true });            // fail-loud: first failure throws
+
+createMongoDriver({
+  uri,
+  autoIndex: {
+    failOnError: false,        // try every index; log failures loudly, never block boot
+    redefineOnConflict: true,  // drop + rebuild drifted *named* indexes (Mongo codes 85/86)
+  },
+});
+```
+
+| `autoIndex` | Behaviour |
+| --- | --- |
+| omitted / `false` (default) | No automatic index creation. |
+| `true` | Same as `{}`: `failOnError: true`, `redefineOnConflict: false`. |
+| `{ failOnError?, redefineOnConflict? }` | `failOnError` defaults to `true`, `redefineOnConflict` to `false`. |
+
+- `failOnError: false` is meant for e.g. a new unique index over a collection that still
+  holds duplicates: the failure is logged with `error` level and boot carries on; fix the
+  data and the index builds on the next start.
+- `redefineOnConflict` only ever drops an index whose **name** is declared in code
+  (`@Index(keys, { name })`), and only on Mongo's `IndexOptionsConflict` (85) /
+  `IndexKeySpecsConflict` (86). The drop + rebuild is not atomic.
+- A summary is logged per sync (`Ensured N declared index(es) across M collection(s), R
+  redefined, F FAILED`). `ensureIndexes(options)` returns the same data as an
+  `IndexSyncReport` (`{ ensured, redefined, failed: [{ collection, keys, name, error }] }`).
+- `syncDeclaredIndexes(db, getRegisteredDocuments(), logger, options)` is exported for
+  custom bootstraps.
+
 ### Relations & population
 
 ```ts

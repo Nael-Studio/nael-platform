@@ -19,6 +19,7 @@ export type {
 	MigrationStatusEntry,
 } from './interfaces/migration';
 export * from './connection/mongo-connection';
+export * from './connection/index-sync';
 export * from './drivers/mongo-driver';
 export * from './events/write-notifier';
 export {
