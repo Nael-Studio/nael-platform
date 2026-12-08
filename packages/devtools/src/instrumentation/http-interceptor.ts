@@ -6,6 +6,7 @@ import {
   type InterceptorFunction,
 } from '@nl-framework/http';
 import type { DevtoolsBus } from './bus';
+import { isDevtoolsContext } from '../self-traffic';
 
 const joinPath = (prefix: string, path: string): string => {
   const left = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
@@ -29,6 +30,7 @@ const routeName = (ctx: HttpExecutionContext): string => {
 export const createHttpRequestInterceptor =
   (bus: DevtoolsBus): InterceptorFunction =>
   async (ctx: HttpExecutionContext, next: CallHandler) => {
+    if (isDevtoolsContext(ctx)) return next.handle();
     const requestId = RequestContext.id() ?? `http-${Date.now()}`;
     const name = routeName(ctx);
     const startedAt = Date.now();

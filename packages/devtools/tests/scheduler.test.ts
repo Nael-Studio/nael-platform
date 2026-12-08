@@ -36,8 +36,8 @@ describe('buildSchedulerReport', () => {
 
   it('renders a Scheduler tab with a run endpoint', () => {
     const html = renderDashboardHtml({ basePath: '/__nael', title: 'Nael DevTools' });
-    expect(html).toContain('data-tab="scheduler"');
-    expect(html).toContain('id="tab-scheduler"');
+    expect(html).toContain("{id:'scheduler'");
+    expect(html).toContain("getElementById('tab-scheduler')");
     expect(html).toContain('/api/scheduler');
   });
 });

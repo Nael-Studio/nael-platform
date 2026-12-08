@@ -84,8 +84,8 @@ describe('createCacheObserver', () => {
 describe('dashboard', () => {
   it('renders a Cache tab', () => {
     const html = renderDashboardHtml({ basePath: '/__nael', title: 'Nael DevTools' });
-    expect(html).toContain('data-tab="cache"');
-    expect(html).toContain('id="tab-cache"');
+    expect(html).toContain("{id:'cache'");
+    expect(html).toContain("getElementById('tab-cache')");
     expect(html).toContain('/api/cache');
   });
 });

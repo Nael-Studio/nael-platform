@@ -19,6 +19,7 @@ import type { DevtoolsBus } from '../instrumentation/bus';
 import { getMetricsCollector } from '../metrics/collector';
 import { installMetricsInterceptors } from '../metrics/interceptors';
 import { createMetricsSseResponse } from '../metrics/sse';
+import { getRuntimeSampler } from '../metrics/runtime';
 import { jsonResponse, type DevtoolsPanel } from './types';
 
 /**
@@ -45,6 +46,9 @@ export const performancePanel: DevtoolsPanel = {
     api.registerRoute('GET', `${basePath}/api/metrics/stream`, () =>
       createMetricsSseResponse(collector, options.streamIntervalMs),
     );
+    const runtime = getRuntimeSampler();
+    runtime.start();
+    api.registerRoute('GET', `${basePath}/api/runtime`, () => jsonResponse(runtime.snapshot()));
   },
 };
 

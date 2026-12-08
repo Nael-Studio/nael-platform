@@ -11,6 +11,7 @@ import {
   type GraphqlInterceptorFunction,
 } from '@nl-framework/graphql';
 import { getMetricsCollector, type MetricsCollector } from './collector';
+import { isDevtoolsContext } from '../self-traffic';
 
 const ROOT_OPERATION_TYPES = new Set(['Query', 'Mutation', 'Subscription']);
 /** Non-root field resolvers below this are trivial property reads — don't flood the buffer. */
@@ -40,6 +41,7 @@ const httpRouteName = (ctx: HttpExecutionContext): string => {
 export const createHttpTimingInterceptor =
   (collector: MetricsCollector): InterceptorFunction =>
   async (ctx: HttpExecutionContext, next: CallHandler) => {
+    if (isDevtoolsContext(ctx)) return next.handle();
     const start = performance.now();
     let ok = true;
     try {

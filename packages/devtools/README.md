@@ -88,21 +88,37 @@ To reach it from another machine (a shared dev box, a container), set
 `allowRemote: true` and protect it yourself: global HTTP guards registered with
 `registerHttpGuard` also run on devtools routes.
 
-## Tabs
+Global guards run on loopback requests too. With `@nl-framework/auth`'s global
+`AuthGuard`, the dashboard answers 401 until you sign in to the app in the same
+browser; the loopback check does not bypass the app's own guards.
 
-- **Performance** — live p50/p95/p99 per operation over SSE.
-- **Requests** — the per-request debugger. Lists recent HTTP/GraphQL/message
-  requests; click one for a timeline that interleaves pipeline steps, ORM queries
-  (filter shape only), log lines, and exceptions — plus an N+1 smell flag.
-- **ORM queries** — slowest reads and per-collection roll-ups. Requires a
-  `QueryObserver`-instrumented connection (devtools registers one automatically).
-- **Errors** — exceptions grouped by type + first stack frame.
-- **Logs** — a live log tail with level/context and request-id click-through.
-- **Dependency graph** / **Data models** — module/provider graph and `@Document`
-  introspection.
-- **Routes**, **Cache**, **Scheduler**, **Boot**, **Config** — route catalog,
-  cache hit/miss, scheduler jobs, boot timings and the redacted config tree.
-- **Temporal** — the worker swarm (below).
+## Dashboard
+
+One self-contained page (no CDN assets; Inter and JetBrains Mono are used when
+installed locally) with a left rail and hash routes, so `/__nael#swarm` opens
+the swarm directly. Screens appear only for panels the server mounted.
+
+- **Overview** (`#overview`) — throughput, p95 latency, error rate, heap,
+  event-loop lag and running workflows with sparklines; a throughput/latency
+  chart that shades error spikes; a Temporal swarm summary; module health from
+  boot; and a filterable live request table with query counts and N+1 flags.
+- **Dependency graph** (`#graph`) — layered provider, module or import views,
+  framework internals hidden by default, group by module, zoom, a selected
+  provider card (injects / injected by) and graph checks (cycles, providers
+  registered but never injected, slowest to build). Exports Mermaid and JSON.
+- **Temporal swarm** (`#swarm`) — see below.
+- **Requests** (`#requests`) — the per-request debugger: click a request for a
+  timeline of pipeline steps, ORM queries (filter shape only), logs and
+  exceptions joined by `requestId`.
+- **Modules** (`#boot`) — module init order and provider construction times.
+- **Module & environments** (`#settings`) — what each profile exposes, a
+  preview of panel switches and the matching `app.module.ts` snippet.
+- **ORM queries**, **Errors**, **Log tail**, **Data models**, **Routes**,
+  **Cache**, **Scheduler**, **Config** — the inspector screens below the
+  divider.
+
+The dashboard's own requests (`basePath` and below) are not recorded in the
+performance metrics or the request inspector.
 
 ## Temporal panel
 
@@ -124,6 +140,12 @@ sources, each working without the next:
 3. **Recent workflows** per queue from visibility (ids, types, status only).
    Off by default in the production profile (`temporal.listWorkflows`), since
    workflow ids often carry customer identifiers.
+
+On Temporal servers before 1.27, `DescribeTaskQueue` returns no stats in the
+legacy mode; the panel then asks again in enhanced mode, so backlog figures
+work on 1.25 and 1.26 too. Recent workflows use a plain `TaskQueue="…"` query
+(SQL visibility rejects `ORDER BY`) and are sorted by start time in the panel.
+Running and recently failed workflow counts use `client.workflow.count()`.
 
 Worker states: **busy**, **idle**, **slots full**, **no heartbeat** (report or
 last poll older than `staleAfterMs`), and **polling** (server view only, load

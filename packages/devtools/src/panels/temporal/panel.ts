@@ -18,6 +18,14 @@ const loadTemporalPackage = async (): Promise<TemporalPackage | undefined> => {
 
 const MAX_WORKFLOWS = 50;
 
+/** The SDK wraps gRPC failures ("Failed to list workflows"); the server's reason is on `cause`. */
+const describeError = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  const detail = cause instanceof Error ? cause.message : undefined;
+  return detail && detail !== message ? `${message}: ${detail}` : message;
+};
+
 /**
  * Temporal swarm: workers grouped by host, task-queue backlog and recent
  * workflows. Not mounted when `@nl-framework/temporal` is not installed, or
@@ -71,9 +79,7 @@ export const temporalPanel: DevtoolsPanel = {
           if (!workflows) return errorResponse('Unknown task queue', 404);
           return jsonResponse({ queue, workflows });
         } catch (error) {
-          api.logger.warn(
-            `[devtools] temporal workflow list failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          api.logger.warn(`[devtools] temporal workflow list failed: ${describeError(error)}`);
           return errorResponse('Failed to list workflows', 502);
         }
       });

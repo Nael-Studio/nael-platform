@@ -20,7 +20,11 @@ export interface SwarmTemporalClient {
 /** The two SDK surfaces the panel uses. */
 export interface SwarmSdkClient {
   workflowService: { describeTaskQueue(request: Record<string, unknown>): Promise<unknown> };
-  workflow: { list(options: { query: string; pageSize?: number }): AsyncIterable<unknown> };
+  workflow: {
+    list(options: { query: string; pageSize?: number }): AsyncIterable<unknown>;
+    /** Visibility count; absent on old SDKs, refused by some visibility stores. */
+    count?(query?: string): Promise<{ count: number }>;
+  };
 }
 
 export interface SwarmReportSource {
@@ -30,6 +34,8 @@ export interface SwarmReportSource {
 /** Temporal API enum values (`temporal.api.enums.v1`). */
 const TASK_QUEUE_KIND_NORMAL = 1;
 const TASK_QUEUE_TYPE = { workflow: 1, activity: 2 } as const;
+/** `DESCRIBE_TASK_QUEUE_MODE_ENHANCED`: the only mode that returns backlog stats on servers before 1.27. */
+const DESCRIBE_MODE_ENHANCED = 1;
 type QueueType = keyof typeof TASK_QUEUE_TYPE;
 
 export interface QueueTypeStats {
@@ -90,6 +96,8 @@ export interface SwarmSnapshot {
   totals: Record<SwarmWorkerState | 'workers', number>;
   listWorkflows: boolean;
   uiUrl?: string;
+  /** Namespace-wide visibility counts; absent when the visibility store refuses counts. */
+  workflowCounts?: { running: number; failedLastHour: number };
 }
 
 export interface WorkflowListItem {
@@ -242,7 +250,9 @@ export class TemporalSwarmMonitor {
     if (!(await this.knownQueues()).includes(queue)) return undefined;
     const sdk = await client.getClient();
     const items: WorkflowListItem[] = [];
-    const query = `TaskQueue=${quoteVisibilityValue(queue)} ORDER BY StartTime DESC`;
+    // No ORDER BY: SQL visibility (the dev server, Postgres, MySQL) refuses it with
+    // INVALID_ARGUMENT, and every store already lists newest first. Sorted below too.
+    const query = `TaskQueue=${quoteVisibilityValue(queue)}`;
     for await (const raw of sdk.workflow.list({ query, pageSize: limit })) {
       const info = raw as {
         workflowId?: string;
@@ -263,7 +273,7 @@ export class TemporalSwarmMonitor {
       });
       if (items.length >= limit) break;
     }
-    return items;
+    return items.sort((a, b) => (b.startTime ?? 0) - (a.startTime ?? 0));
   }
 
   private async readReports(): Promise<SwarmWorkerReport[]> {
@@ -295,6 +305,7 @@ export class TemporalSwarmMonitor {
     const pollers: PollerSeen[] = [];
     let connected = false;
     let error: string | undefined;
+    let workflowCounts: SwarmSnapshot['workflowCounts'];
 
     if (client) {
       try {
@@ -346,6 +357,14 @@ export class TemporalSwarmMonitor {
         // failed (server down) report it instead of throwing — TemporalClient
         // reconnects on the next call.
         if (results.length) connected = results.some((r) => r.status === 'fulfilled');
+        // Servers before 1.27 return no top-level `stats`; ask again in enhanced
+        // mode, which reports them per type for the unversioned build.
+        await Promise.allSettled(
+          [...queues.values()]
+            .filter((q) => !q.error && q.workflow.backlog === undefined && q.activity.backlog === undefined)
+            .map((q) => this.fillEnhancedStats(sdk, client.namespace, q)),
+        );
+        workflowCounts = await this.countWorkflows(sdk, now);
         const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
         if (failure) error = errorMessage(failure.reason);
       } catch (caught) {
@@ -455,6 +474,52 @@ export class TemporalSwarmMonitor {
       totals,
       listWorkflows: options.listWorkflows,
       uiUrl: options.uiUrl,
+      workflowCounts,
     };
+  }
+
+  private async fillEnhancedStats(
+    sdk: SwarmSdkClient,
+    namespace: string,
+    summary: QueueSummary,
+  ): Promise<void> {
+    const response = (await sdk.workflowService.describeTaskQueue({
+      namespace,
+      taskQueue: { name: summary.name, kind: TASK_QUEUE_KIND_NORMAL },
+      apiMode: DESCRIBE_MODE_ENHANCED,
+      versions: { unversioned: true },
+      taskQueueTypes: [TASK_QUEUE_TYPE.workflow, TASK_QUEUE_TYPE.activity],
+      reportStats: true,
+    })) as {
+      versionsInfo?: Record<string, { typesInfo?: Record<string, { stats?: Record<string, unknown> | null }> }>;
+    };
+    const types = response.versionsInfo?.['']?.typesInfo;
+    if (!types) return;
+    for (const type of Object.keys(TASK_QUEUE_TYPE) as QueueType[]) {
+      const stats = types[String(TASK_QUEUE_TYPE[type])]?.stats;
+      if (!stats) continue;
+      summary[type].backlog = toNumber(stats.approximateBacklogCount) ?? 0;
+      summary[type].backlogAgeMs = durationToMs(stats.approximateBacklogAge) ?? 0;
+      summary[type].addRate = toNumber(stats.tasksAddRate) ?? 0;
+      summary[type].dispatchRate = toNumber(stats.tasksDispatchRate) ?? 0;
+    }
+  }
+
+  /** Running and recently failed workflows across the namespace (counts only, no ids). */
+  private async countWorkflows(
+    sdk: SwarmSdkClient,
+    now: number,
+  ): Promise<SwarmSnapshot['workflowCounts']> {
+    if (typeof sdk.workflow.count !== 'function') return undefined;
+    try {
+      const since = new Date(now - 3_600_000).toISOString();
+      const [running, failed] = await Promise.all([
+        sdk.workflow.count('ExecutionStatus="Running"'),
+        sdk.workflow.count(`ExecutionStatus="Failed" AND CloseTime > "${since}"`),
+      ]);
+      return { running: running.count, failedLastHour: failed.count };
+    } catch {
+      return undefined;
+    }
   }
 }
